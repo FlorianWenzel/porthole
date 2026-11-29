@@ -1,0 +1,78 @@
+# An example of running the server on Kubernetes. Create the secret first:
+#
+#   kubectl create namespace porthole
+#   kubectl -n porthole create secret generic porthole \
+#     --from-literal=PORTHOLE_TOKEN="$(openssl rand -hex 24)" \
+#     --from-literal=PORTHOLE_DEVICE_KEY="$(cat firmware/device.key)"
+#
+# Then put it behind HTTPS at the host name in firmware/server.host, with
+# whatever your cluster uses for that (Ingress, Gateway API). The display
+# keeps one WebSocket open to /device.
+apiVersion: v1
+kind: Service
+metadata:
+  name: porthole
+  namespace: porthole
+spec:
+  selector:
+    app: porthole
+  ports:
+    - port: 8080
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: porthole
+  namespace: porthole
+spec:
+  # One only: what is on the display is kept in memory.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: porthole
+  template:
+    metadata:
+      labels:
+        app: porthole
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: porthole
+          image: ghcr.io/florianwenzel/porthole:latest
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          ports:
+            - containerPort: 8080
+          env:
+            - name: PORTHOLE_TIMEZONE
+              value: Europe/Berlin
+          envFrom:
+            - secretRef:
+                name: porthole
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            requests:
+              memory: 64Mi
+              cpu: 10m
+            limits:
+              memory: 256Mi

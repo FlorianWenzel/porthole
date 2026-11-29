@@ -1,0 +1,17 @@
+.DS_Store
+
+# Firmware: build output, and what is specific to one display
+firmware/target/
+firmware/device.key
+firmware/server.host
+
+# Server
+server/node_modules/
+
+# CAD: generated plates and print files, and other people's models
+cad/.venv/
+cad/out/plate*.stl
+cad/print/*.ctb
+cad/print/*.sl1
+!cad/print/settings_reference.ctb
+cad/extra/
