@@ -58,7 +58,8 @@ Seven wires, all on one side of the board:
 ## Building one
 
 1. **Run the server** somewhere the display and Claude can both reach, behind
-   HTTPS. `deploy/porthole.yaml` is an example for Kubernetes; the image is
+   HTTPS. The certificate must be an ECDSA one (TLS 1.3); the display
+   cannot do RSA. `deploy/porthole.yaml` is an example for Kubernetes; the image is
    `ghcr.io/florianwenzel/porthole`. It needs two secrets, `PORTHOLE_TOKEN`
    (for Claude and scripts) and `PORTHOLE_DEVICE_KEY` (for the display).
 2. **Flash the display.** Put the server's host name in

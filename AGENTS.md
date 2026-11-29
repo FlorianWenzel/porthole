@@ -92,6 +92,10 @@ Things worth knowing:
 - **Starting takes 20 to 40 seconds** until it has joined the Wi-Fi and
   reached the server.
 - **The port name changes** with the USB socket; `ls /dev/cu.usbmodem*`.
+- **The server needs an ECDSA certificate.** The chip's TLS library
+  (`embedded-tls`) speaks TLS 1.3 only and accepts no RSA signatures; with
+  the usual RSA certificate the log says "encryption handshake failed". With
+  cert-manager: `privateKey: {algorithm: ECDSA, size: 256}`.
 - **The server's certificate is not checked.** The chip has no clock and no
   list of authorities. The connection is encrypted, and the device key keeps
   strangers off the server, but someone who can redirect the display's
