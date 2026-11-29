@@ -24,6 +24,20 @@ Claude then has these tools:
 
 Every `show_` tool takes `ttl_seconds`, after which the clock comes back.
 
+## Using it without being asked
+
+The tools tell Claude what the display is, not when to use it. For that,
+copy the lines in [CLAUDE.md](CLAUDE.md) into your own `~/.claude/CLAUDE.md`
+(it applies to every project on that computer):
+
+```sh
+cat claude/CLAUDE.md >> ~/.claude/CLAUDE.md
+```
+
+Claude reads the file when a session starts. It follows it most of the
+time, not every time; for status that never gets forgotten, use the hooks
+below.
+
 ## What a session is doing (hooks)
 
 `porthole-status.sh` posts a status card. Wired to Claude Code's hooks it
