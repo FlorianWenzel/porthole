@@ -11,7 +11,7 @@ import { svgFor } from "./cards.js";
 import { render } from "./render.js";
 import { update } from "./wire.js";
 
-const MAX_FRAMES = 60;
+const MAX_FRAMES = 120;
 /// After a countdown ends, "Time's up" blinks this long.
 const TIMEUP_SECONDS = 60;
 
@@ -79,8 +79,8 @@ export class Screen {
       const { frames, fps = 4, loop = true } = card;
       if (!Array.isArray(frames) || frames.length < 2) throw new Error("frames must be a list of at least two SVG documents");
       if (frames.length > MAX_FRAMES) throw new Error(`at most ${MAX_FRAMES} frames`);
-      if (typeof fps !== "number" || fps < 0.2 || fps > 10) throw new Error("fps must be between 0.2 and 10");
-      if (frames.reduce((sum, frame) => sum + String(frame).length, 0) > 1_000_000) throw new Error("the frames are too large together (1 MB at most)");
+      if (typeof fps !== "number" || fps < 0.2 || fps > 30) throw new Error("fps must be between 0.2 and 30");
+      if (frames.reduce((sum, frame) => sum + String(frame).length, 0) > 2_000_000) throw new Error("the frames are too large together (2 MB at most)");
       // Drawn once, here; a bad frame is reported with its number.
       const drawn = frames.map((svg, i) => {
         try {

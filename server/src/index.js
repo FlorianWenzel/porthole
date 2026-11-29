@@ -22,7 +22,7 @@ const same = (a, b) => {
   return timingSafeEqual(digest(a), digest(b));
 };
 
-async function body(request, limit = 400_000) {
+async function body(request, limit = 2_500_000) {
   const chunks = [];
   let size = 0;
   for await (const chunk of request) {

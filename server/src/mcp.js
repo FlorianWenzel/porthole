@@ -134,11 +134,12 @@ export function mcpServer(screen) {
         `${ABOUT} This plays SVG frames you write, one after the other, by itself. Each frame follows the rules of show_svg ` +
         '(viewBox="0 0 240 240", keep within the circle, fill the background). ' +
         "The display is slow: it repaints only what differs between frames, so keep the background identical in every frame and move " +
-        "small things (a blinking eye, a bouncing ball, a turning hand). 2 to 12 frames at 2 to 6 per second look best; " +
-        "frames that change the whole screen will stutter. The first frame comes back as a picture so you can check it.",
+        "small things (a blinking eye, a bouncing ball, a turning hand). For smooth movement use 20 to 30 frames per second " +
+        "and many frames with small steps between them; for a blink or a flip, 2 to 4 per second is enough. " +
+        "Frames that change the whole screen will stutter. The first frame comes back as a picture so you can check it.",
       inputSchema: {
-        frames: z.array(z.string().min(1)).min(2).max(60).describe("Complete <svg> documents, in order"),
-        fps: z.number().min(0.2).max(10).optional().describe("Frames per second (default 4)"),
+        frames: z.array(z.string().min(1)).min(2).max(120).describe("Complete <svg> documents, in order"),
+        fps: z.number().min(0.2).max(30).optional().describe("Frames per second, up to 30 (default 4)"),
         loop: z.boolean().optional().describe("Start again after the last frame (default true); false stops on the last frame"),
         ttl_seconds: ttl,
       },
