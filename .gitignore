@@ -15,3 +15,6 @@ cad/print/*.ctb
 cad/print/*.sl1
 !cad/print/settings_reference.ctb
 cad/extra/
+
+# The API token of the author's own server
+porthole.token
