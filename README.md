@@ -6,7 +6,8 @@ It is a 1.28" round screen and an ESP32-C3 in the hub of a printed ship's
 helm. It joins the Wi-Fi and keeps one connection open to a small server.
 The server gives Claude a handful of tools (over MCP) for putting things on
 the screen: what it is working on, a number worth watching, a progress ring,
-a few words, or any picture it cares to write as SVG. When nobody has
+a few words, a countdown, or any picture or short animation it cares to
+write as SVG. When nobody has
 anything to say, it is a clock.
 
 ![The cards the display can show](docs/cards.png)

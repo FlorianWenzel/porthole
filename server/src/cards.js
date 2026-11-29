@@ -112,7 +112,7 @@ function arc(share, colour, width = 14) {
   );
 }
 
-function icon(name, colour) {
+function icon(name, colour, step) {
   const stroke = `fill="none" stroke="${colour}" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"`;
   switch (name) {
     case "tick":
@@ -123,12 +123,17 @@ function icon(name, colour) {
       return `<text x="120" y="84" text-anchor="middle" font-size="64" font-weight="700" fill="${colour}">?</text>`;
     case "dash":
       return `<path d="M98 62 L142 62" ${stroke}/>`;
-    default: // dots
-      return [96, 120, 144].map((x) => `<circle cx="${x}" cy="62" r="8" fill="${colour}"/>`).join("");
+    default: // dots; with a step, one of them is lit in turn
+      return [96, 120, 144]
+        .map((x, i) => {
+          const lit = step === undefined || i === step % 3;
+          return `<circle cx="${x}" cy="62" r="${lit ? 8 : 6}" fill="${colour}" opacity="${lit ? 1 : 0.35}"/>`;
+        })
+        .join("");
   }
 }
 
-function status({ state = "working", title = "", detail = "" }) {
+function status({ state = "working", title = "", detail = "", step }) {
   const look = STATES[state] ?? STATES.working;
   const titleSize = title.length > 12 ? 22 : 28;
   const titleLines = wrap(title, charsThatFit(190, titleSize), 2);
@@ -136,7 +141,7 @@ function status({ state = "working", title = "", detail = "" }) {
   const detailLines = wrap(detail, charsThatFit(170, 16), 3 - titleLines.length + 1);
   return page(
     ring(look.colour) +
-      icon(look.icon, look.colour) +
+      icon(look.icon, look.colour, step) +
       lines(titleLines, { y: 124, size: titleSize, fill: TEXT, weight: 700, gap: 1.2 }) +
       lines(detailLines, { y: detailY, size: 16, fill: DIM }),
   );
@@ -208,8 +213,35 @@ function clock({ now = Date.now(), timezone = "UTC" }) {
   );
 }
 
-const MAKERS = { status, value, progress, text, clock };
-export const KINDS = ["status", "value", "progress", "text", "svg"];
+// A countdown: a ring that runs down and the time left in the middle.
+function timer({ left = 0, of = 1, label = "", color }) {
+  const seconds = Math.max(0, Math.ceil(left));
+  const share = Math.min(1, Math.max(0, left / of));
+  const colour = seconds <= 10 ? COLOURS.amber : colourOf(color, COLOURS.blue);
+  const hours = Math.floor(seconds / 3600);
+  const two = (n) => String(n).padStart(2, "0");
+  const time = hours > 0 ? `${hours}:${two(Math.floor(seconds / 60) % 60)}:${two(seconds % 60)}` : `${Math.floor(seconds / 60)}:${two(seconds % 60)}`;
+  const size = time.length > 5 ? 44 : 62;
+  return page(
+    `<circle cx="120" cy="120" r="111" fill="none" stroke="#1e293b" stroke-width="14"/>` +
+      arc(share, colour) +
+      `<text x="120" y="${120 + size * 0.36}" text-anchor="middle" font-size="${size}" font-weight="700" fill="${TEXT}">${time}</text>` +
+      lines(wrap(label, charsThatFit(150, 16), 2), { y: 170, size: 16, fill: DIM }),
+  );
+}
+
+// The end of a countdown; `step` makes it blink.
+function timeup({ label = "", step = 0 }) {
+  const bright = step % 2 === 0;
+  return page(
+    ring(COLOURS.amber, 14, bright ? 1 : 0.25) +
+      lines(["Time's up"], { y: 124, size: 32, fill: bright ? TEXT : DIM, weight: 700 }) +
+      lines(wrap(label, charsThatFit(160, 16), 2), { y: 156, size: 16, fill: DIM }),
+  );
+}
+
+const MAKERS = { status, value, progress, text, clock, timer, timeup };
+export const KINDS = ["status", "value", "progress", "text", "svg", "timer", "animation"];
 
 // The SVG for a card; throws an Error with a message fit for the caller if
 // the card is not one.

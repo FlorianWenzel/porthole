@@ -49,6 +49,16 @@ shows the clock until something is shown again.
    card, so say what it is for.
 3. A line in the "every card renders" test.
 
+### Cards that move
+
+A countdown, an animation and the dots of a "working" status change by
+themselves. The display knows nothing of it: `Screen.motionFor` in
+`screen.js` gives such a card a `draw(now)` and an interval, and `tick`
+sends the next picture when it differs. A display that cannot keep up skips
+pictures rather than falling behind (`bring`); `GET /api/screen` says how
+many were sent and skipped. Movement is cheap when little changes between
+pictures and slow when the whole screen does.
+
 ### The wire format
 
 Described at the top of `wire.js`; `firmware/src/bin/main.rs` (`Pixels`,

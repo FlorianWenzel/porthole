@@ -19,10 +19,13 @@ Claude then has these tools:
 | `show_progress` | a ring that fills up, with the percentage |
 | `show_text` | a few words, as large as fits |
 | `show_svg` | any picture Claude writes as SVG |
+| `show_timer` | a countdown that runs by itself, then blinks "Time's up" |
+| `show_animation` | SVG frames Claude writes, played in a loop |
 | `clear` | the clock again |
 | `get_screen` | nothing new; returns what is on the display as a picture |
 
-Every `show_` tool takes `ttl_seconds`, after which the clock comes back.
+Every `show_` tool except the timer takes `ttl_seconds`, after which the
+clock comes back. The dots of a "working" status move by themselves.
 
 ## Using it without being asked
 
@@ -73,6 +76,8 @@ curl -X POST https://porthole.example.com/api/show \
 
 The kinds and their fields are the tools' above: `status` (`state`, `title`,
 `detail`), `value` (`value`, `label`, `unit`, `color`), `progress`
-(`percent`, `label`, `color`), `text` (`text`, `color`) and `svg` (`svg`).
+(`percent`, `label`, `color`), `text` (`text`, `color`), `svg` (`svg`),
+`timer` (`seconds`, `label`, `color`) and `animation` (`frames`, `fps`,
+`loop`).
 `POST /api/clear` brings the clock back, and `GET /api/screen.png` is the
 picture on the display.

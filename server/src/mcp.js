@@ -43,7 +43,7 @@ export function mcpServer(screen) {
       title: "Show a status",
       description:
         `${ABOUT} This card has a coloured ring and symbol for the state, a short title and an optional line of detail. ` +
-        "Use it to say what you or some job are doing.",
+        "Use it to say what you or some job are doing. While the state is working, its three dots move by themselves.",
       inputSchema: {
         state: z.enum(Object.keys(STATES)).describe("working (blue), waiting for the user (amber), done (green), error (red) or idle (grey)"),
         title: z.string().max(40).describe("One to three words, e.g. \"Running tests\""),
@@ -108,6 +108,42 @@ export function mcpServer(screen) {
       inputSchema: { svg: z.string().min(1).describe("A complete <svg> document"), ttl_seconds: ttl },
     },
     async (input) => withPicture(shown({ kind: "svg", ...input })),
+  );
+
+  server.registerTool(
+    "show_timer",
+    {
+      title: "Start a countdown",
+      description:
+        `${ABOUT} This starts a countdown that runs by itself: a ring running down with the time left in the middle. ` +
+        "At zero it blinks \"Time's up\" for a minute, then the clock comes back. Call it once; do not call it again to update it.",
+      inputSchema: {
+        seconds: z.number().min(1).max(86_400).describe("How long, in seconds (25 minutes = 1500)"),
+        label: z.string().max(40).optional().describe("What it is for, e.g. \"Focus\" or \"Tea\""),
+        color: colour,
+      },
+    },
+    async (input) => shown({ kind: "timer", ...input }),
+  );
+
+  server.registerTool(
+    "show_animation",
+    {
+      title: "Show a moving picture",
+      description:
+        `${ABOUT} This plays SVG frames you write, one after the other, by itself. Each frame follows the rules of show_svg ` +
+        '(viewBox="0 0 240 240", keep within the circle, fill the background). ' +
+        "The display is slow: it repaints only what differs between frames, so keep the background identical in every frame and move " +
+        "small things (a blinking eye, a bouncing ball, a turning hand). 2 to 12 frames at 2 to 6 per second look best; " +
+        "frames that change the whole screen will stutter. The first frame comes back as a picture so you can check it.",
+      inputSchema: {
+        frames: z.array(z.string().min(1)).min(2).max(60).describe("Complete <svg> documents, in order"),
+        fps: z.number().min(0.2).max(10).optional().describe("Frames per second (default 4)"),
+        loop: z.boolean().optional().describe("Start again after the last frame (default true); false stops on the last frame"),
+        ttl_seconds: ttl,
+      },
+    },
+    async (input) => withPicture(shown({ kind: "animation", ...input })),
   );
 
   server.registerTool(

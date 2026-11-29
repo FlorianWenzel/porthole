@@ -6,6 +6,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { wrap, svgFor, colourOf, SIZE } from "../src/cards.js";
 import { render } from "../src/render.js";
 import { update, paint, MAX_MESSAGE } from "../src/wire.js";
+import { Screen } from "../src/screen.js";
 import { start } from "../src/index.js";
 
 const quiet = () => {};
@@ -80,6 +81,72 @@ test("updates repaint exactly what changed, in messages the display can hold", (
   assert.deepEqual(glass, noise);
 });
 
+test("cards that move draw their next picture when it is due", () => {
+  let now = 1_000_000;
+  const screen = new Screen({ now: () => now });
+  const pictures = [];
+  screen.connect((message, done) => {
+    pictures.push(message.length);
+    done();
+  });
+  const changes = () => {
+    const before = screen.frame;
+    screen.tick();
+    return screen.frame !== before;
+  };
+
+  // A countdown changes once a second, however often it is asked.
+  screen.show({ kind: "timer", seconds: 3, label: "Tea" });
+  now += 250;
+  assert.equal(changes(), false);
+  now += 800;
+  assert.equal(changes(), true);
+  // At zero it says so, blinking, and a minute later the clock is back.
+  now += 2000;
+  assert.equal(changes(), true);
+  const up = screen.frame;
+  now += 500;
+  assert.equal(changes(), true);
+  assert.notEqual(screen.frame, up);
+  assert.equal(screen.describe().showing, "timer");
+  now += 61_000;
+  screen.tick();
+  assert.equal(screen.describe().showing, "clock");
+
+  // Frames in a loop, and frames that stop at the last one.
+  const frame = (x) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240"><circle cx="${x}" cy="120" r="20" fill="red"/></svg>`;
+  screen.show({ kind: "animation", frames: [frame(80), frame(120), frame(160)], fps: 2 });
+  const first = screen.frame;
+  now += 500;
+  assert.equal(changes(), true);
+  now += 1000;
+  screen.tick();
+  assert.equal(screen.frame, first, "the loop comes round");
+  screen.show({ kind: "animation", frames: [frame(80), frame(160)], fps: 2, loop: false });
+  now += 5000;
+  screen.tick();
+  const last = screen.frame;
+  now += 5000;
+  assert.equal(changes(), false);
+  assert.equal(screen.frame, last);
+  assert.equal(screen.describe().card.frames, 2);
+
+  // A working status moves its dots; a finished one stands still.
+  screen.show({ kind: "status", state: "working", title: "Building" });
+  now += 500;
+  assert.equal(changes(), true);
+  screen.show({ kind: "status", state: "done", title: "Built" });
+  now += 500;
+  assert.equal(changes(), false);
+
+  // A bad card changes nothing.
+  assert.throws(() => screen.show({ kind: "animation", frames: [frame(1), "nope"] }), /frame 2/);
+  assert.throws(() => screen.show({ kind: "timer", seconds: 0 }), /seconds/);
+  assert.equal(screen.describe().card.title, "Built");
+  assert.ok(pictures.length > 8);
+  screen.stop();
+});
+
 test("a display, the API and Claude's tools work together", async () => {
   const server = await start({ token: "secret", deviceKey: "key", port: 0, log: quiet });
   const base = `http://127.0.0.1:${server.port}`;
@@ -117,7 +184,7 @@ test("a display, the API and Claude's tools work together", async () => {
     const { tools } = await client.listTools();
     assert.deepEqual(
       tools.map((tool) => tool.name).sort(),
-      ["clear", "get_screen", "show_progress", "show_status", "show_svg", "show_text", "show_value"],
+      ["clear", "get_screen", "show_animation", "show_progress", "show_status", "show_svg", "show_text", "show_timer", "show_value"],
     );
     let result = await client.callTool({ name: "show_status", arguments: { state: "waiting", title: "Your turn" } });
     assert.match(result.content[0].text, /^Shown\.$/);
