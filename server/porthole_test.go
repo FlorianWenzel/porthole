@@ -228,21 +228,21 @@ func TestUpdatesRepaintExactlyWhatChanged(t *testing.T) {
 		}
 		return total
 	}
-	whole := apply(update(nil, first))
+	whole := apply(update(nil, first, nil))
 	if !slices.Equal(glass, first) {
 		t.Fatal("the whole picture did not arrive")
 	}
 	if whole > Side*Side {
 		t.Errorf("a flat card took %d bytes", whole)
 	}
-	change := apply(update(first, second))
+	change := apply(update(first, second, nil))
 	if !slices.Equal(glass, second) {
 		t.Fatal("the change did not arrive")
 	}
 	if change >= whole {
 		t.Errorf("a change (%d bytes) should be smaller than the whole (%d)", change, whole)
 	}
-	if len(update(second, second)) != 0 {
+	if len(update(second, second, nil)) != 0 {
 		t.Error("no change should send nothing")
 	}
 	// Noise does not compress; it must still arrive intact.
@@ -250,7 +250,7 @@ func TestUpdatesRepaintExactlyWhatChanged(t *testing.T) {
 	for i := range noise {
 		noise[i] = uint16(i * 7919)
 	}
-	apply(update(second, noise))
+	apply(update(second, noise, nil))
 	if !slices.Equal(glass, noise) {
 		t.Fatal("noise did not arrive intact")
 	}
@@ -373,7 +373,7 @@ func TestCardsThatMove(t *testing.T) {
 func TestADisplayIsNotSentMoreThanItCanPaint(t *testing.T) {
 	clock := newFakeClock()
 	screen := NewScreen(time.UTC, clock.now)
-	display := screen.Connect(true)
+	display := screen.Connect(true, 0)
 	take := func() bool {
 		select {
 		case picture := <-display.out:
@@ -412,6 +412,175 @@ func TestADisplayIsNotSentMoreThanItCanPaint(t *testing.T) {
 	}
 	screen.Disconnect(display)
 	_ = screen.Show(Card{Kind: "value", Value: "y"}) // must not panic on the closed channel
+}
+
+// player does what a display does with a programme: it keeps the steps and
+// paints them one after the other.
+type player struct {
+	glass         []uint16
+	steps         []byte
+	size, count   int
+	again, loaded bool
+	every         time.Duration
+}
+
+func (p *player) take(t *testing.T, message []byte) {
+	t.Helper()
+	switch message[0] &^ lastFlag {
+	case modeProgramme:
+		p.count = int(message[1])<<8 | int(message[2])
+		p.every = time.Duration(int(message[3])<<8|int(message[4])) * time.Millisecond
+		p.again = message[5] == 1
+		p.size = int(message[6])<<24 | int(message[7])<<16 | int(message[8])<<8 | int(message[9])
+		p.steps, p.loaded = nil, false
+	case modeData:
+		p.steps = append(p.steps, message[1:]...)
+	case modePlay:
+		if len(p.steps) != p.size {
+			t.Fatalf("programme of %d bytes announced, %d sent", p.size, len(p.steps))
+		}
+		p.loaded = true
+	default:
+		p.loaded = false // any picture stops the programme
+		if err := paintMessage(p.glass, message); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// step paints the programme's nth step (counting on past the end if it
+// starts again).
+func (p *player) step(t *testing.T, n int) {
+	t.Helper()
+	at := 0
+	for i := 0; ; i++ {
+		pieces := int(p.steps[at])<<8 | int(p.steps[at+1])
+		at += 2
+		for ; pieces > 0; pieces-- {
+			size := int(p.steps[at])<<8 | int(p.steps[at+1])
+			if i == n%p.count {
+				if err := paintMessage(p.glass, p.steps[at+2:at+2+size]); err != nil {
+					t.Fatal(err)
+				}
+			}
+			at += 2 + size
+		}
+		if i == n%p.count {
+			return
+		}
+	}
+}
+
+func TestADisplayPlaysAShortAnimationByItself(t *testing.T) {
+	clock := newFakeClock()
+	screen := NewScreen(time.UTC, clock.now)
+	roomy, cramped := screen.Connect(true, 50_000), screen.Connect(true, 10)
+	play := &player{glass: make([]uint16, Side*Side)}
+	// deliver hands the roomy display what is waiting for it and answers.
+	deliver := func() int {
+		count := 0
+		for {
+			select {
+			case picture := <-roomy.out:
+				for _, message := range picture {
+					play.take(t, message)
+					count++
+				}
+				screen.Sent(roomy)
+			default:
+				return count
+			}
+		}
+	}
+	drain := func() int {
+		count := 0
+		for {
+			select {
+			case <-cramped.out:
+				count++
+				screen.Sent(cramped)
+			default:
+				return count
+			}
+		}
+	}
+	deliver()
+	drain()
+
+	frames := []string{frameSVG(80), frameSVG(100), frameSVG(120), frameSVG(140)}
+	if err := screen.Show(Card{Kind: "animation", Frames: frames, FPS: 20}); err != nil {
+		t.Fatal(err)
+	}
+	deliver()
+	drain()
+	if !play.loaded || play.count != 4 || !play.again || play.every != 50*time.Millisecond {
+		t.Fatalf("the programme arrived as %d steps every %v, again %v, loaded %v", play.count, play.every, play.again, play.loaded)
+	}
+	pictures := make([][]uint16, len(frames))
+	for i, svg := range frames {
+		pictures[i] = mustDraw(svg).pixels
+	}
+	if !slices.Equal(play.glass, pictures[0]) {
+		t.Fatal("the display does not show the first picture before it starts")
+	}
+	// Twice round: every step lands on the right picture.
+	for n := 0; n < 8; n++ {
+		play.step(t, n)
+		if !slices.Equal(play.glass, pictures[(n+1)%4]) {
+			t.Fatalf("after step %d the display shows the wrong picture", n)
+		}
+	}
+	// While it plays, the server sends it nothing; the display without the
+	// room for it gets picture after picture.
+	sentToCramped := 0
+	for i := 0; i < 10; i++ {
+		clock.add(50 * time.Millisecond)
+		screen.Tick()
+		if deliver() != 0 {
+			t.Fatal("a display that plays by itself was sent something")
+		}
+		sentToCramped += drain()
+	}
+	if sentToCramped < 8 {
+		t.Errorf("the display without room got only %d pictures", sentToCramped)
+	}
+	counts := screen.Describe().Displays
+	if n := len(counts); n != 2 || counts[0].Playing == counts[1].Playing {
+		t.Errorf("one display should play by itself: %+v", counts)
+	}
+	// It stopped somewhere in the middle. The next card must come out
+	// right all the same.
+	play.step(t, 8)
+	play.step(t, 9)
+	if err := screen.Show(Card{Kind: "value", Value: "42"}); err != nil {
+		t.Fatal(err)
+	}
+	deliver()
+	if play.loaded {
+		t.Error("the programme was not stopped")
+	}
+	if !slices.Equal(play.glass, screen.frame.pixels) {
+		t.Fatal("after the animation, the next card did not come out right")
+	}
+	// The dots of a working status are a programme too.
+	_ = screen.Show(Card{Kind: "status", State: "working", Title: "Building"})
+	deliver()
+	if !play.loaded || play.count != 3 {
+		t.Errorf("working dots: %d steps, loaded %v", play.count, play.loaded)
+	}
+	// One that does not start again ends on its last picture.
+	no := false
+	_ = screen.Show(Card{Kind: "animation", Frames: frames, FPS: 10, Loop: &no})
+	deliver()
+	if play.count != 3 || play.again {
+		t.Errorf("a programme that plays once: %d steps, again %v", play.count, play.again)
+	}
+	for n := 0; n < 3; n++ {
+		play.step(t, n)
+	}
+	if !slices.Equal(play.glass, pictures[3]) {
+		t.Error("it does not end on its last picture")
+	}
 }
 
 // ---- a pretend display and a pretend Claude, against the real server ----

@@ -168,13 +168,23 @@ func (s *server) device(w http.ResponseWriter, r *http.Request) {
 				s.screen.Sent(display)
 			}
 		case strings.HasPrefix(message, "hello"):
-			// The display is ready to paint. From version 2 on it says
-			// "ok" after each picture.
+			// The display is ready to paint: "hello <version> <capacity>".
+			// From version 2 on it says "ok" after each picture; from 3
+			// on it can play an animation of up to <capacity> bytes by
+			// itself.
 			if display != nil {
 				continue
 			}
-			version, _ := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(message, "hello")))
-			display = s.screen.Connect(version >= 2)
+			words := strings.Fields(strings.TrimPrefix(message, "hello"))
+			version, capacity := 0, 0
+			if len(words) > 0 {
+				version, _ = strconv.Atoi(words[0])
+			}
+			if len(words) > 1 && version >= 3 {
+				capacity, _ = strconv.Atoi(words[1])
+				capacity = max(0, min(capacity, 1<<20))
+			}
+			display = s.screen.Connect(version >= 2, capacity)
 			go func(d *Display) {
 				for picture := range d.out {
 					for _, message := range picture {

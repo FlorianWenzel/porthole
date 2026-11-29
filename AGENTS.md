@@ -81,6 +81,14 @@ skipped, except the newest (`bring`). `GET /api/screen` says how many
 pictures were sent and skipped. Movement is cheap when little changes
 between pictures and slow when the whole screen does.
 
+An animation with a fixed set of pictures (`show_animation`, the working
+dots) is better still: if its changes fit in the display's memory (96 kB;
+the display says how much it has when it connects), the server sends them
+once as a "programme" (`newProgramme` in `wire.go`) and the display plays
+it by itself, as fast as it can paint and whatever the network does. The
+server then sends that display nothing until something else is shown. One
+that does not fit is streamed picture by picture as above.
+
 ### The wire format
 
 Described at the top of `wire.go`; `firmware/src/bin/main.rs` (`Pixels`,
@@ -88,10 +96,12 @@ Described at the top of `wire.go`; `firmware/src/bin/main.rs` (`Pixels`,
 each a rectangle of pixels, either one by one or as runs of one colour. The
 server remembers what each display shows and sends only what differs.
 
-Text messages: the display says `hello 2` once after connecting, which makes
-the server send the whole picture; `ok` after painting a picture; and `ping`
+Text messages: the display says `hello 3 96000` (its version and its room
+for a programme) once after connecting, which makes the server send the
+whole picture; `ok` after painting a picture; and `ping`
 after 25 quiet seconds, answered with `pong`. (A display that says `hello 1`
-is one that does not say `ok`; it is sent pictures as fast as they leave.)
+is one that does not say `ok`; it is sent pictures as fast as they leave.
+One that says `hello 2` plays no programmes.)
 
 ## The firmware
 

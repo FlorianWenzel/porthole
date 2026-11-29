@@ -61,6 +61,8 @@ func mustDraw(svg string) *Frame {
 type motion struct {
 	every time.Duration
 	draw  func(now time.Time) *Frame // nil when the card is over
+	// The same as something a display can play by itself, if it can be.
+	programme *programme
 }
 
 // A Display is one connected display.
@@ -68,7 +70,13 @@ type Display struct {
 	// out carries one picture's messages at a time to the connection.
 	out chan [][]byte
 	// acks: the display says "ok" when it has painted a picture.
-	acks      bool
+	acks bool
+	// capacity is the longest programme the display can hold, in bytes.
+	capacity int
+	// playing is the programme the display is playing by itself, and
+	// unknown the pixels of which the server no longer knows the colour.
+	playing   *programme
+	unknown   []bool
 	shown     []uint16
 	busy      bool
 	busySince time.Time
@@ -189,7 +197,8 @@ func (s *Screen) motionFor(card Card, start time.Time) (*motion, *Frame, error) 
 			}
 		}
 		loop := card.Loop == nil || *card.Loop
-		move := &motion{every: time.Duration(float64(time.Second) / fps), draw: func(now time.Time) *Frame {
+		every := time.Duration(float64(time.Second) / fps)
+		move := &motion{every: every, programme: newProgramme(drawn, every, loop), draw: func(now time.Time) *Frame {
 			step := int(now.Sub(start).Seconds()*fps + 0.001)
 			if loop {
 				return drawn[step%len(drawn)]
@@ -215,8 +224,9 @@ func (s *Screen) motionFor(card Card, start time.Time) (*motion, *Frame, error) 
 				return nil, nil, err2
 			}
 		}
-		move := &motion{every: 500 * time.Millisecond, draw: func(now time.Time) *Frame {
-			return drawn[int(now.Sub(start)/(500*time.Millisecond))%3]
+		const every = 500 * time.Millisecond
+		move := &motion{every: every, programme: newProgramme(drawn[:], every, true), draw: func(now time.Time) *Frame {
+			return drawn[int(now.Sub(start)/every)%3]
 		}}
 		return move, drawn[0], nil
 	}
@@ -290,10 +300,14 @@ func (s *Screen) put(frame *Frame) {
 // Connect adds a display. Whoever calls it must send what arrives on the
 // display's channel, one picture (a list of messages) at a time, and call
 // Sent after each if the display does not acknowledge pictures itself.
-func (s *Screen) Connect(acks bool) *Display {
+// `capacity` is the longest programme the display can play by itself.
+func (s *Screen) Connect(acks bool, capacity int) *Display {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	d := &Display{out: make(chan [][]byte, 1), acks: acks}
+	if !acks {
+		capacity = 0
+	}
+	d := &Display{out: make(chan [][]byte, 1), acks: acks, capacity: capacity}
 	s.displays[d] = struct{}{}
 	s.bring(d)
 	return d
@@ -330,7 +344,17 @@ func (s *Screen) done(d *Display) {
 // bring brings a display up to date. While one picture is still on its way,
 // a newer one waits, and only the newest is sent: a display that cannot
 // keep up with an animation skips pictures instead of falling behind.
+//
+// If what is showing is an animation the display can hold, it is sent once,
+// whole, and the display plays it by itself from then on.
 func (s *Screen) bring(d *Display) {
+	var wanted *programme
+	if s.motion != nil && s.motion.programme != nil && len(s.motion.programme.steps) <= d.capacity {
+		wanted = s.motion.programme
+	}
+	if d.playing != nil && d.playing == wanted {
+		return // it needs nothing from us
+	}
 	if d.busy {
 		if d.stale {
 			d.skipped++
@@ -338,8 +362,21 @@ func (s *Screen) bring(d *Display) {
 		d.stale = true
 		return
 	}
-	messages := update(d.shown, s.frame.pixels)
-	d.shown = s.frame.pixels
+	if d.playing != nil {
+		// Whatever it was playing stops with the next message; where it
+		// stopped, nobody knows.
+		d.shown, d.unknown, d.playing = d.playing.first.pixels, d.playing.touched, nil
+	}
+	target := s.frame.pixels
+	if wanted != nil {
+		target = wanted.first.pixels
+	}
+	messages := update(d.shown, target, d.unknown)
+	d.shown, d.unknown = target, nil
+	if wanted != nil {
+		messages = append(messages, wanted.messages()...)
+		d.playing = wanted
+	}
 	if len(messages) == 0 {
 		return
 	}
@@ -363,6 +400,8 @@ type Described struct {
 type DisplayCount struct {
 	Sent    int `json:"pictures_sent"`
 	Skipped int `json:"pictures_skipped"`
+	// The display is playing an animation by itself.
+	Playing bool `json:"playing_by_itself"`
 }
 
 func (s *Screen) Describe() Described {
@@ -392,7 +431,7 @@ func (s *Screen) Describe() Described {
 		out.Card = card
 	}
 	for d := range s.displays {
-		out.Displays = append(out.Displays, DisplayCount{d.sent, d.skipped})
+		out.Displays = append(out.Displays, DisplayCount{d.sent, d.skipped, d.playing != nil})
 	}
 	return out
 }

@@ -4,6 +4,9 @@
 //! onto the glass; it draws nothing of its own except the screens for
 //! setting it up and for when the server can't be reached.
 //!
+//! A short animation it can be given whole, to play by itself: that is as
+//! smooth as the display can paint, whatever the network does.
+//!
 //! GC9A01, 240x240: SCL -> GPIO4, SDA -> GPIO3, DC -> GPIO2, CS -> GPIO1,
 //! RST -> GPIO0, VCC -> 5V, GND -> G.
 #![no_std]
@@ -38,13 +41,14 @@ use esp_hal::spi::Mode;
 use esp_hal::spi::master::{Config as SpiConfig, Spi};
 use esp_hal::time::Rate;
 use esp_hal::timer::timg::TimerGroup;
-use helm::net::{self, Piece};
+use helm::net::{self, PROGRAMME_ROOM};
 use log::{info, warn};
 use mipidsi::Builder;
 use mipidsi::interface::SpiInterface;
 use mipidsi::models::GC9A01;
 use mipidsi::options::{ColorInversion, ColorOrder};
 use qrcodegen_no_heap::{QrCode, QrCodeEcc, Version};
+use static_cell::ConstStaticCell;
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
@@ -160,8 +164,7 @@ impl Iterator for Pixels<'_> {
 const LAST: u8 = 0x80;
 
 /// Where a piece goes and what it holds; None if it makes no sense.
-fn unpack(piece: &Piece) -> Option<(u16, u16, u16, u16, Pixels<'_>)> {
-    let bytes = piece.bytes.get(..piece.len)?;
+fn unpack(bytes: &[u8]) -> Option<(u16, u16, u16, u16, Pixels<'_>)> {
     let (&[mode, x, y, width, height], pixels) = bytes.split_first_chunk::<5>()?;
     let mode = mode & !LAST;
     let (x, y, width, height) = (x as u16, y as u16, width as u16, height as u16);
@@ -176,6 +179,71 @@ fn unpack(piece: &Piece) -> Option<(u16, u16, u16, u16, Pixels<'_>)> {
         Pixels { bytes: pixels, runs: mode == 2, left_in_run: 0, colour: 0 },
     ))
 }
+
+/// An animation the display plays by itself (see server/wire.go): its
+/// steps, kept in memory, each a list of pieces to paint.
+struct Programme {
+    steps: u16,
+    every: Duration,
+    /// Start again after the last step.
+    again: bool,
+    /// How many bytes it has, and how many of them have arrived.
+    size: usize,
+    filled: usize,
+    playing: bool,
+    /// The step to paint next, where it starts, and when it is due.
+    step: u16,
+    at: usize,
+    due: Instant,
+}
+
+impl Programme {
+    const fn none() -> Self {
+        Self {
+            steps: 0,
+            every: Duration::from_millis(1000),
+            again: false,
+            size: 0,
+            filled: 0,
+            playing: false,
+            step: 0,
+            at: 0,
+            due: Instant::from_ticks(0),
+        }
+    }
+
+    /// "A programme follows": steps, milliseconds per step, again, size.
+    fn announced(message: &[u8]) -> Self {
+        let Ok(&[_, s1, s0, m1, m0, again, z3, z2, z1, z0]) = <&[u8; 10]>::try_from(message) else {
+            return Self::none();
+        };
+        let size = u32::from_be_bytes([z3, z2, z1, z0]) as usize;
+        Self {
+            steps: u16::from_be_bytes([s1, s0]),
+            every: Duration::from_millis(u16::from_be_bytes([m1, m0]).max(1) as u64),
+            again: again == 1,
+            // One that does not fit is not kept at all.
+            size: if size <= PROGRAMME_ROOM { size } else { 0 },
+            ..Self::none()
+        }
+    }
+
+    /// The next step's pieces, one after the other; None when the step is
+    /// through (or the programme is damaged, which ends it).
+    fn next_piece<'a>(&mut self, room: &'a [u8], left: &mut u16) -> Option<&'a [u8]> {
+        if *left == 0 {
+            return None;
+        }
+        let length = room.get(self.at..self.at + 2)?;
+        let length = u16::from_be_bytes([length[0], length[1]]) as usize;
+        let piece = room.get(self.at + 2..self.at + 2 + length)?;
+        self.at += 2 + length;
+        *left -= 1;
+        Some(piece)
+    }
+}
+
+static ROOM: ConstStaticCell<[u8; PROGRAMME_ROOM]> = ConstStaticCell::new([0; PROGRAMME_ROOM]);
 
 #[allow(
     clippy::large_stack_frames,
@@ -222,6 +290,21 @@ async fn main(spawner: Spawner) -> ! {
     let _ = display.clear(DARK);
     info!("display ready");
 
+    let room = ROOM.take();
+    let mut programme = Programme::none();
+    // Paints one piece; false if it made no sense.
+    macro_rules! paint {
+        ($bytes:expr) => {
+            match unpack($bytes) {
+                Some((x, y, width, height, pixels)) => {
+                    let _ = display.set_pixels(x, y, x + width - 1, y + height - 1, pixels);
+                    true
+                }
+                None => false,
+            }
+        };
+    }
+
     let mut notice = Notice::None;
     let mut reached_at: Option<Instant> = None;
     let mut lost_at = Instant::now();
@@ -252,6 +335,9 @@ async fn main(spawner: Spawner) -> ! {
         };
         if wanted != notice {
             notice = wanted;
+            if notice != Notice::None {
+                programme.playing = false;
+            }
             match notice {
                 // The server sends the whole picture after connecting.
                 Notice::None => {}
@@ -261,17 +347,82 @@ async fn main(spawner: Spawner) -> ! {
             }
         }
 
-        match select(net::PIECES.receive(), Timer::after(Duration::from_millis(500))).await {
-            Either::First(piece) => {
-                match unpack(&piece) {
-                    Some((x, y, width, height, pixels)) => {
-                        let _ = display.set_pixels(x, y, x + width - 1, y + height - 1, pixels);
+        let wake = if programme.playing {
+            Timer::at(programme.due)
+        } else {
+            Timer::after(Duration::from_millis(500))
+        };
+        match select(net::PIECES.receive(), wake).await {
+            Either::First(message) => {
+                let bytes = &message.bytes[..message.len];
+                match bytes.first().map(|kind| kind & !LAST) {
+                    // A piece of picture. Whatever was playing is over.
+                    Some(1 | 2) => {
+                        programme.playing = false;
+                        if !paint!(bytes) {
+                            warn!("a piece of picture made no sense");
+                        }
                     }
-                    None => warn!("a piece of picture made no sense"),
+                    Some(3) => programme = Programme::announced(bytes),
+                    // The next bytes of the programme.
+                    Some(4) => {
+                        let more = &bytes[1..];
+                        let end = programme.filled + more.len();
+                        if programme.size > 0 && end <= programme.size {
+                            room[programme.filled..end].copy_from_slice(more);
+                            programme.filled = end;
+                        } else {
+                            programme.size = 0;
+                        }
+                    }
+                    // Play it.
+                    Some(5) => {
+                        let whole = programme.size > 0 && programme.filled == programme.size;
+                        if whole && programme.steps > 0 {
+                            programme.playing = true;
+                            programme.step = 0;
+                            programme.at = 0;
+                            programme.due = Instant::now() + programme.every;
+                            info!("playing {} steps of {} bytes", programme.steps, programme.size);
+                        } else {
+                            warn!("an animation arrived incomplete");
+                        }
+                    }
+                    _ => warn!("a message made no sense"),
                 }
                 // Tell the server the picture is up, so it sends the next.
-                if piece.len > 0 && piece.bytes[0] & LAST != 0 {
+                if bytes.first().is_some_and(|kind| kind & LAST != 0) {
                     net::PAINTED.signal(());
+                }
+            }
+            Either::Second(()) if programme.playing => {
+                // One step: its number of pieces, then the pieces.
+                let steps = &room[..programme.size];
+                let mut left = match steps.get(programme.at..programme.at + 2) {
+                    Some(count) => u16::from_be_bytes([count[0], count[1]]),
+                    None => {
+                        programme.playing = false;
+                        continue;
+                    }
+                };
+                programme.at += 2;
+                let mut sound = true;
+                while let Some(piece) = programme.next_piece(steps, &mut left) {
+                    sound &= paint!(piece);
+                }
+                programme.step += 1;
+                if left != 0 || !sound {
+                    warn!("the animation is damaged");
+                    programme.playing = false;
+                } else if programme.step == programme.steps {
+                    programme.step = 0;
+                    programme.at = 0;
+                    programme.playing = programme.again;
+                }
+                // Keep time; if painting took too long, do not try to catch up.
+                programme.due += programme.every;
+                if programme.due < Instant::now() {
+                    programme.due = Instant::now() + programme.every;
                 }
             }
             Either::Second(()) => {}

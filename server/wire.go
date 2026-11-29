@@ -12,18 +12,34 @@ package main
 //   then        mode 1: two bytes per pixel (RGB565, high byte first)
 //               mode 2: runs of [count 1..255][high byte][low byte]
 // Pixels fill the rectangle row by row. A run never crosses a row.
+//
+// A display with memory to spare can also be given a short animation to
+// play by itself, which makes it as smooth as the display can paint and
+// independent of the network:
+//   byte 0 = 3  a programme follows: number of steps (2 bytes), time per
+//               step in milliseconds (2), 1 if it starts again after the
+//               last step else 0 (1), its length in bytes (4)
+//   byte 0 = 4  the next bytes of the programme
+//   byte 0 = 5  play it (always the last message of its "picture")
+// A programme is its steps one after the other. A step is the number of its
+// pieces (2 bytes), then each piece's length (2 bytes) and the piece: a
+// message of mode 1 or 2 as above. Numbers have their high byte first.
 
 import (
 	"errors"
 	"image"
+	"time"
 )
 
 const (
-	maxMessage = 1000
-	header     = 5
-	modeRaw    = 1
-	modeRuns   = 2
-	lastFlag   = 0x80
+	maxMessage    = 1000
+	header        = 5
+	modeRaw       = 1
+	modeRuns      = 2
+	modeProgramme = 3
+	modeData      = 4
+	modePlay      = 5
+	lastFlag      = 0x80
 )
 
 // The pixels outside the round window are never seen; they are made black
@@ -85,15 +101,16 @@ func piece(pixels []uint16, x0, x1, yFrom, yTo int, runs []byte) []byte {
 }
 
 // update gives the messages that turn a display showing `shown` (nil:
-// unknown, send everything) into one showing `wanted`.
-func update(shown, wanted []uint16) [][]byte {
+// unknown, send everything) into one showing `wanted`. Where `unknown` is
+// set, what the display shows is not known either.
+func update(shown, wanted []uint16, unknown []bool) [][]byte {
 	var messages [][]byte
 	differs := func(row int) bool {
 		if shown == nil {
 			return true
 		}
 		for i := row * Side; i < (row+1)*Side; i++ {
-			if shown[i] != wanted[i] {
+			if shown[i] != wanted[i] || (unknown != nil && unknown[i]) {
 				return true
 			}
 		}
@@ -114,7 +131,7 @@ func update(shown, wanted []uint16) [][]byte {
 		if shown != nil {
 			column := func(x int) bool {
 				for row := y; row <= end; row++ {
-					if shown[row*Side+x] != wanted[row*Side+x] {
+					if i := row*Side + x; shown[i] != wanted[i] || (unknown != nil && unknown[i]) {
 						return true
 					}
 				}
@@ -145,6 +162,61 @@ func update(shown, wanted []uint16) [][]byte {
 		y = end + 1
 	}
 	return messages
+}
+
+// A programme is an animation a display plays by itself.
+type programme struct {
+	first   *Frame        // what the display must show before it starts
+	steps   []byte        // as described above
+	count   int           // of steps
+	every   time.Duration // per step
+	again   bool          // start again after the last step
+	touched []bool        // the pixels any step changes
+}
+
+// newProgramme makes the programme that shows these pictures one after the
+// other; nil if there is nothing in them that moves.
+func newProgramme(frames []*Frame, every time.Duration, again bool) *programme {
+	p := &programme{first: frames[0], every: every, again: again, touched: make([]bool, Side*Side)}
+	last := len(frames) - 1
+	if again {
+		last = len(frames) // and from the last picture back to the first
+	}
+	for k := 0; k < last; k++ {
+		from, to := frames[k].pixels, frames[(k+1)%len(frames)].pixels
+		pieces := update(from, to, nil)
+		p.steps = append(p.steps, byte(len(pieces)>>8), byte(len(pieces)))
+		for _, piece := range pieces {
+			p.steps = append(p.steps, byte(len(piece)>>8), byte(len(piece)))
+			p.steps = append(p.steps, piece...)
+		}
+		for i := range from {
+			if from[i] != to[i] {
+				p.touched[i] = true
+			}
+		}
+		p.count++
+	}
+	millis := every.Milliseconds()
+	if p.count == 0 || p.count > 0xffff || millis < 1 || millis > 0xffff {
+		return nil
+	}
+	return p
+}
+
+// messages gives what sends a programme to a display and starts it.
+func (p *programme) messages() [][]byte {
+	millis, size := p.every.Milliseconds(), len(p.steps)
+	again := byte(0)
+	if p.again {
+		again = 1
+	}
+	out := [][]byte{{modeProgramme, byte(p.count >> 8), byte(p.count), byte(millis >> 8), byte(millis), again,
+		byte(size >> 24), byte(size >> 16), byte(size >> 8), byte(size)}}
+	for at := 0; at < size; at += maxMessage - 1 {
+		out = append(out, append([]byte{modeData}, p.steps[at:min(at+maxMessage-1, size)]...))
+	}
+	return append(out, []byte{modePlay})
 }
 
 // paintMessage does what a display does with a message. Used by the tests.

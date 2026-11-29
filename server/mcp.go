@@ -109,9 +109,11 @@ var tools = []tool{
 		Name: "show_animation", Title: "Show a moving picture", kind: "animation", picture: true,
 		Description: about + " This plays SVG frames you write, one after the other, by itself. Each frame follows the rules of show_svg. " +
 			"The display repaints only what differs between frames, so keep the background identical in every frame and move " +
-			"small things (a blinking eye, a bouncing ball, a turning hand). For smooth movement use 15 to 30 frames per second " +
-			"and many frames with small steps between them; for a blink or a flip, 2 to 4 per second is enough. " +
-			"A display that cannot keep up skips frames. The first frame comes back as a picture so you can check it.",
+			"small things (a blinking eye, a bouncing ball, a turning hand). Such an animation is handed to the display whole and " +
+			"plays perfectly smoothly; one that changes large areas in every frame does not fit in its memory, is sent frame " +
+			"by frame instead and stutters. For smooth movement use 20 to 30 frames per second and many frames with small " +
+			"steps between them; for a blink or a flip, 2 to 4 per second is enough. " +
+			"The first frame comes back as a picture so you can check it.",
 		InputSchema: schema([]string{"frames"}, props{
 			"frames":      props{"type": "array", "minItems": 2, "maxItems": maxFrames, "items": props{"type": "string"}, "description": "Complete <svg> documents, in order"},
 			"fps":         props{"type": "number", "minimum": 0.2, "maximum": 30, "description": "Frames per second, up to 30 (default 4)"},

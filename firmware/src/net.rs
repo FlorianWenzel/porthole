@@ -58,8 +58,12 @@ const DEV_SERVER: Option<&str> = option_env!("PORTHOLE_DEV_SERVER");
 /// The key that proves to the server that this is the display.
 const DEVICE_KEY: &str = include_str!("../device.key");
 /// Told to the server on connecting. From 2 on, the display says "ok" after
-/// each picture it has painted.
-const FIRMWARE: &str = "2";
+/// each picture it has painted; from 3 on it can play a short animation by
+/// itself, and says how long a one it has room for.
+const FIRMWARE: &str = "3";
+
+/// Room for an animation the display plays by itself, in bytes.
+pub const PROGRAMME_ROOM: usize = 96_000;
 
 /// The display's own hotspot, opened when it can't join a Wi-Fi network.
 pub const HOTSPOT_NAME: &str = "Porthole";
@@ -84,7 +88,8 @@ const SILENCE_LIMIT: Duration = Duration::from_secs(70);
 /// server/src/wire.js).
 pub const MAX_PIECE: usize = 1000;
 
-/// A piece of picture from the server, to be painted as it is.
+/// A message from the server for the painter: a piece of picture to be
+/// painted as it is, or part of an animation to keep and play.
 pub struct Piece {
     pub len: usize,
     pub bytes: [u8; MAX_PIECE],
@@ -669,7 +674,7 @@ async fn talk_to_server<S: Read + Write>(stream: &mut S, host: &str) -> Result<(
         stream,
         &rng,
         ws::Kind::Text,
-        format!("hello {FIRMWARE}").as_bytes(),
+        format!("hello {FIRMWARE} {PROGRAMME_ROOM}").as_bytes(),
     )
     .await?;
     SERVER_REACHED.store(true, Ordering::Relaxed);
