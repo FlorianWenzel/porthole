@@ -8,12 +8,13 @@ changes it next, person or coding agent.
 
 | Path | What |
 |---|---|
-| `server/src/cards.js` | The ready-made cards, each a function that returns SVG |
-| `server/src/render.js` | SVG to 240 x 240 pixels (RGB565) and to PNG |
-| `server/src/wire.js` | The messages that carry pixels to the display |
-| `server/src/screen.js` | What is on the display now; the clock; connected displays |
-| `server/src/mcp.js` | Claude's tools |
-| `server/src/index.js` | HTTP, WebSocket, who is let in |
+| `server/svg.go`, `text.go`, `colors.go` | The SVG renderer: shapes, paths, strokes, gradients, text, embedded pictures |
+| `server/cards.go` | The ready-made cards, each a function that returns SVG |
+| `server/wire.go` | The messages that carry pixels to the display |
+| `server/screen.go` | What is on the display now; cards that move; the clock; connected displays |
+| `server/mcp.go` | Claude's tools, and the MCP protocol itself |
+| `server/ws.go` | WebSocket, the server's side |
+| `server/main.go` | HTTP, who is let in, a display's connection |
 | `firmware/src/bin/main.rs` | The display's program: paints pieces, shows setup and offline notices |
 | `firmware/src/net.rs` | Wi-Fi, the setup hotspot and its page, the connection to the server |
 | `firmware/src/store.rs`, `web.rs`, `ws.rs`, `hotspot.rs` | Hardware-free parts with tests |
@@ -25,50 +26,72 @@ changes it next, person or coding agent.
 
 ## The server
 
+Go, with one dependency: `golang.org/x/image` (and what it needs, also from
+the Go team) for anti-aliased filling, font outlines and picture scaling.
+Keep it that way; that there is nothing else to trust is the point.
+
 ```sh
 cd server
-npm install
-npm test
-PORTHOLE_TOKEN=t PORTHOLE_DEVICE_KEY=k npm start     # port 8080
+go test ./...
+PORTHOLE_TOKEN=... PORTHOLE_DEVICE_KEY=... go run .     # port 8080; both at least 16 characters
 ```
 
-Text needs the fonts Inter or DejaVu Sans installed; the container image
-brings them, and its build fails if text does not render.
-
 A push to `main` that touches `server/` runs the tests and publishes
-`ghcr.io/florianwenzel/porthole:<commit>` and `:latest`.
+`ghcr.io/florianwenzel/porthole:<commit>` and `:latest`. The image is built
+from `scratch`: one static program, with the fonts and time zones inside.
 
 What is on the display is kept in memory only. After a restart the display
 shows the clock until something is shown again.
 
+### The renderer
+
+`RenderSVG` in `svg.go` draws a subset of SVG, listed in `svgRules` in
+`mcp.go` (which is also what Claude is told). Not there: style sheets and
+classes, filters, masks, clip paths, patterns, `<use>`, animation, emoji.
+Unknown elements are skipped, never an error. Group opacity is applied to
+each child, so overlapping children of a half-transparent group show through
+each other. The fonts are the Go fonts, built in.
+
+To look at what it makes of a file, or to remake `docs/cards.png`:
+
+```sh
+PORTHOLE_SVG=in.svg PORTHOLE_PNG=out.png go test -run TestRenderFile .
+PORTHOLE_SHEET=../docs/cards.png go test -run TestCardSheet .
+```
+
 ### Adding a card
 
-1. A function in `cards.js` that returns SVG for a 240 x 240 square (only the
-   inscribed circle is visible), added to `MAKERS` and `KINDS`.
-2. A tool for it in `mcp.js`. The description is all Claude knows about the
+1. A function in `cards.go` that returns SVG for a 240 x 240 square (only the
+   inscribed circle is visible), a case in `svgFor`, and its fields in `Card`.
+2. A tool for it in `mcp.go`. The description is all Claude knows about the
    card, so say what it is for.
-3. A line in the "every card renders" test.
+3. A line in `TestCards`.
 
 ### Cards that move
 
 A countdown, an animation and the dots of a "working" status change by
 themselves. The display knows nothing of it: `Screen.motionFor` in
-`screen.js` gives such a card a `draw(now)` and an interval, and `tick`
-sends the next picture when it differs. A display that cannot keep up skips
-pictures rather than falling behind (`bring`); `GET /api/screen` says how
-many were sent and skipped. Movement is cheap when little changes between
-pictures and slow when the whole screen does.
+`screen.go` gives such a card a `draw(now)` and an interval, and `Tick`
+sends the next picture when it differs.
+
+The server never sends a display more than it can paint. The last message
+of a picture is marked, the display answers `ok` when it has painted it, and
+only then does the next picture leave; whatever came up in between is
+skipped, except the newest (`bring`). `GET /api/screen` says how many
+pictures were sent and skipped. Movement is cheap when little changes
+between pictures and slow when the whole screen does.
 
 ### The wire format
 
-Described at the top of `wire.js`; `firmware/src/bin/main.rs` (`Pixels`,
+Described at the top of `wire.go`; `firmware/src/bin/main.rs` (`Pixels`,
 `unpack`) is the other end. Binary WebSocket messages of at most 1000 bytes,
 each a rectangle of pixels, either one by one or as runs of one colour. The
 server remembers what each display shows and sends only what differs.
 
-Text messages: the display says `hello 1` once after connecting, which makes
-the server send the whole picture, and `ping` every 25 seconds, answered
-with `pong`.
+Text messages: the display says `hello 2` once after connecting, which makes
+the server send the whole picture; `ok` after painting a picture; and `ping`
+after 25 quiet seconds, answered with `pong`. (A display that says `hello 1`
+is one that does not say `ok`; it is sent pictures as fast as they leave.)
 
 ## The firmware
 

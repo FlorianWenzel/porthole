@@ -10,13 +10,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-go@v5
         with:
-          node-version: 22
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fonts-inter fonts-dejavu-core
-      - run: npm ci
-        working-directory: server
-      - run: npm test
+          go-version-file: server/go.mod
+      - run: test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...
         working-directory: server
   image:
     if: github.event_name == 'push'

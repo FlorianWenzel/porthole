@@ -27,7 +27,10 @@ that decides what the screen looks like lives in the server, so new kinds of
 cards need no new firmware.
 
 - `server/` renders cards to pixels, holds the display's WebSocket, and
-  offers the MCP endpoint and a plain HTTP API. Node.js, one container.
+  offers the MCP endpoint and a plain HTTP API. It is Go with no
+  dependencies beyond the Go team's own `golang.org/x/image`: the SVG
+  renderer, the WebSocket and the MCP endpoint are written out in the
+  repository. The container holds one static program and nothing else.
 - `firmware/` is Rust without an operating system: Wi-Fi with a setup
   hotspot, an encrypted WebSocket, and a painter.
 - `cad/` is the helm as a Python script, with the printable files.

@@ -1,0 +1,92 @@
+package main
+
+import (
+	"image"
+	"image/color"
+	"image/draw"
+	"image/png"
+	"os"
+	"testing"
+	"time"
+)
+
+// Renders the SVG named in PORTHOLE_SVG to the PNG named in PORTHOLE_PNG;
+// for looking at what the renderer makes of a file. Skipped otherwise.
+func TestRenderFile(t *testing.T) {
+	in, out := os.Getenv("PORTHOLE_SVG"), os.Getenv("PORTHOLE_PNG")
+	if in == "" || out == "" {
+		t.Skip("no file named")
+	}
+	source, err := os.ReadFile(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	picture, err := RenderSVG(string(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Create(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	if err := png.Encode(file, picture); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Writes all the cards side by side to the PNG named in PORTHOLE_SHEET; this
+// is how docs/cards.png is made. Skipped otherwise.
+func TestCardSheet(t *testing.T) {
+	out := os.Getenv("PORTHOLE_SHEET")
+	if out == "" {
+		t.Skip("no file named")
+	}
+	now := time.Date(2026, 11, 29, 14, 0, 0, 0, time.UTC)
+	svgs := []string{clockCard(now)}
+	for _, card := range []Card{
+		{Kind: "status", State: "working", Title: "Running tests", Detail: "42 of 310 done", step: 1},
+		{Kind: "status", State: "waiting", Title: "Your turn", Detail: "Permission needed to push to main"},
+		{Kind: "status", State: "done", Title: "Deployed"},
+		{Kind: "status", State: "error", Title: "Build failed", Detail: "2 type errors in net.rs"},
+		{Kind: "value", Value: 12.0, Label: "open PRs", Unit: "novyra"},
+		{Kind: "value", Value: "21.5°", Label: "Munich", Color: "amber"},
+		{Kind: "progress", Percent: 62, Label: "deploying ghost"},
+		{Kind: "text", Text: "Lunch at twelve with the whole team"},
+	} {
+		svg, err := svgFor(card)
+		if card.step != 0 {
+			svg = statusCard(card)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		svgs = append(svgs, svg)
+	}
+	svgs = append(svgs, timerCard(Card{Seconds: 1500, left: 1124, Label: "Focus"}))
+	const columns, cell = 5, 250
+	sheet := image.NewRGBA(image.Rect(0, 0, columns*cell+5, (len(svgs)+columns-1)/columns*cell+5))
+	draw.Draw(sheet, sheet.Bounds(), image.NewUniform(color.RGBA{0x44, 0x44, 0x44, 255}), image.Point{}, draw.Src)
+	for i, svg := range svgs {
+		picture, err := RenderSVG(svg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		corner := image.Pt(i%columns*cell+5, i/columns*cell+5)
+		for y := 0; y < Side; y++ {
+			for x := 0; x < Side; x++ {
+				if inside[y*Side+x] {
+					sheet.Set(corner.X+x, corner.Y+y, picture.At(x, y))
+				}
+			}
+		}
+	}
+	file, err := os.Create(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	if err := png.Encode(file, sheet); err != nil {
+		t.Fatal(err)
+	}
+}

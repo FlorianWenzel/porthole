@@ -1,0 +1,231 @@
+// Porthole's backend. One process that
+//   - holds the WebSocket connections of the displays      GET  /device?key=...
+//   - gives Claude its tools over MCP (streamable HTTP)    POST /mcp
+//   - takes cards from scripts and hooks                   POST /api/show, /api/clear
+//   - shows what is on the display                         GET  /api/screen, /api/screen.png
+//
+// Settings, all from the environment:
+//
+//	PORTHOLE_TOKEN      what callers of /mcp and /api must present as a bearer token
+//	PORTHOLE_DEVICE_KEY what a display must present; built into its firmware
+//	PORTHOLE_TIMEZONE   for the clock (default Europe/Berlin)
+//	PORT                default 8080
+package main
+
+import (
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+	_ "time/tzdata" // the container has no time zone files of its own
+)
+
+const (
+	version0 = "0.2.0"
+	// The largest request: an animation of many frames.
+	maxBody = 2_500_000
+	// A display says "ping" every 25 seconds; one that says nothing for
+	// this long has lost its power or its Wi-Fi.
+	displayPatience = 90 * time.Second
+)
+
+func same(a, b string) bool {
+	x, y := sha256.Sum256([]byte(a)), sha256.Sum256([]byte(b))
+	return subtle.ConstantTimeCompare(x[:], y[:]) == 1
+}
+
+func writeJSON(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(value)
+}
+
+type server struct {
+	screen    *Screen
+	token     string
+	deviceKey string
+	logf      func(format string, args ...any)
+}
+
+func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	route := r.Method + " " + r.URL.Path
+	switch {
+	case route == "GET /healthz":
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		return
+	case route == "GET /":
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = io.WriteString(w, "porthole: a round display on a desk that Claude can draw on.\nhttps://github.com/FlorianWenzel/porthole\n")
+		return
+	case r.URL.Path == "/device":
+		s.device(w, r)
+		return
+	case r.URL.Path != "/mcp" && !strings.HasPrefix(r.URL.Path, "/api/"):
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		return
+	}
+	scheme, given, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+	if !strings.EqualFold(scheme, "bearer") || !same(given, s.token) {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "a bearer token is required"})
+		return
+	}
+	body := func() ([]byte, bool) {
+		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+		if err != nil {
+			status := http.StatusBadRequest
+			var tooLarge *http.MaxBytesError
+			if errors.As(err, &tooLarge) {
+				status = http.StatusRequestEntityTooLarge
+			}
+			writeJSON(w, status, map[string]string{"error": "the body could not be read, or is too large"})
+			return nil, false
+		}
+		return data, true
+	}
+	switch {
+	case r.URL.Path == "/mcp":
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", "POST")
+			writeJSON(w, http.StatusMethodNotAllowed, rpcResponse{JSONRPC: "2.0", ID: json.RawMessage("null"), Error: &rpcError{-32000, "Method not allowed."}})
+			return
+		}
+		if data, ok := body(); ok {
+			serveMCP(s.screen, w, data)
+		}
+	case route == "POST /api/show":
+		data, ok := body()
+		if !ok {
+			return
+		}
+		var card Card
+		if err := json.Unmarshal(data, &card); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "the body is not a card: " + err.Error()})
+			return
+		}
+		if err := s.screen.Show(card); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, s.screen.Describe())
+	case route == "POST /api/clear":
+		s.screen.Clear()
+		writeJSON(w, http.StatusOK, s.screen.Describe())
+	case route == "GET /api/screen":
+		writeJSON(w, http.StatusOK, s.screen.Describe())
+	case route == "GET /api/screen.png":
+		w.Header().Set("Content-Type", "image/png")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write(s.screen.Picture())
+	default:
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+	}
+}
+
+// device is a display's connection, for as long as it lasts.
+func (s *server) device(w http.ResponseWriter, r *http.Request) {
+	if !same(r.URL.Query().Get("key"), s.deviceKey) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	conn, err := upgrade(w, r)
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+	s.logf("a display connected")
+	defer s.logf("a display disconnected")
+
+	var display *Display
+	defer func() {
+		if display != nil {
+			s.screen.Disconnect(display)
+		}
+	}()
+	for {
+		op, payload, err := conn.Read(displayPatience)
+		if err != nil {
+			return
+		}
+		if op != opText {
+			continue
+		}
+		switch message := string(payload); {
+		case message == "ping":
+			if conn.Write(opText, []byte("pong")) != nil {
+				return
+			}
+		case message == "ok":
+			if display != nil {
+				s.screen.Sent(display)
+			}
+		case strings.HasPrefix(message, "hello"):
+			// The display is ready to paint. From version 2 on it says
+			// "ok" after each picture.
+			if display != nil {
+				continue
+			}
+			version, _ := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(message, "hello")))
+			display = s.screen.Connect(version >= 2)
+			go func(d *Display) {
+				for picture := range d.out {
+					for _, message := range picture {
+						if conn.Write(opBinary, message) != nil {
+							conn.Close() // ends the reading loop above
+							return
+						}
+					}
+					if !d.acks {
+						s.screen.Sent(d)
+					}
+				}
+			}(display)
+		default:
+			s.logf("the display says: %.80q", message)
+		}
+	}
+}
+
+func main() {
+	token, deviceKey := os.Getenv("PORTHOLE_TOKEN"), os.Getenv("PORTHOLE_DEVICE_KEY")
+	if len(token) < 16 || len(deviceKey) < 16 {
+		log.Fatal("PORTHOLE_TOKEN and PORTHOLE_DEVICE_KEY must be set, to at least 16 characters each")
+	}
+	zoneName := os.Getenv("PORTHOLE_TIMEZONE")
+	if zoneName == "" {
+		zoneName = "Europe/Berlin"
+	}
+	zone, err := time.LoadLocation(zoneName)
+	if err != nil {
+		log.Fatalf("PORTHOLE_TIMEZONE: %v", err)
+	}
+	port := os.Getenv("PORT")
+	if port == "" {
+		port = "8080"
+	}
+	screen := NewScreen(zone, time.Now)
+	go func() {
+		for range time.Tick(10 * time.Millisecond) {
+			screen.Tick()
+		}
+	}()
+	httpServer := &http.Server{
+		Addr:              ":" + port,
+		Handler:           &server{screen: screen, token: token, deviceKey: deviceKey, logf: log.Printf},
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    16 << 10,
+	}
+	log.Printf("porthole listening on %s", port)
+	log.Fatal(httpServer.ListenAndServe())
+}

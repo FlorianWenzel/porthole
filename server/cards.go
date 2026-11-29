@@ -1,0 +1,349 @@
+package main
+
+// Cards: the ready-made things the display can show. Each becomes an SVG
+// picture of 240 x 240, of which the display shows the inscribed circle.
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Card is what callers hand in: the tools' arguments and the API's body.
+type Card struct {
+	Kind string `json:"kind"`
+	// status
+	State  string `json:"state,omitempty"`
+	Title  string `json:"title,omitempty"`
+	Detail string `json:"detail,omitempty"`
+	// value: a number or a short text
+	Value any    `json:"value,omitempty"`
+	Label string `json:"label,omitempty"`
+	Unit  string `json:"unit,omitempty"`
+	Color string `json:"color,omitempty"`
+	// progress
+	Percent float64 `json:"percent,omitempty"`
+	// text
+	Text string `json:"text,omitempty"`
+	// svg
+	SVG string `json:"svg,omitempty"`
+	// timer
+	Seconds float64 `json:"seconds,omitempty"`
+	// animation
+	Frames []string `json:"frames,omitempty"`
+	FPS    float64  `json:"fps,omitempty"`
+	Loop   *bool    `json:"loop,omitempty"`
+	// After this many seconds the clock comes back.
+	TTL float64 `json:"ttl_seconds,omitempty"`
+
+	// For the cards the server draws by itself.
+	step int
+	left float64
+}
+
+const (
+	background = "#0b0f14"
+	textColour = "#f1f5f9"
+	dimColour  = "#94a3b8"
+)
+
+type look struct{ colour, icon string }
+
+var states = map[string]look{
+	"working": {"#3b82f6", "dots"},
+	"waiting": {"#f59e0b", "question"},
+	"done":    {"#22c55e", "tick"},
+	"error":   {"#ef4444", "cross"},
+	"idle":    {"#64748b", "dash"},
+}
+
+var stateNames = []string{"working", "waiting", "done", "error", "idle"}
+
+var colours = map[string]string{
+	"blue": "#3b82f6", "amber": "#f59e0b", "green": "#22c55e", "red": "#ef4444",
+	"grey": "#64748b", "purple": "#a855f7", "cyan": "#06b6d4", "white": "#f1f5f9",
+}
+
+var colourNames = []string{"blue", "amber", "green", "red", "grey", "purple", "cyan", "white"}
+
+var kinds = []string{"status", "value", "progress", "text", "svg", "timer", "animation"}
+
+var xmlEscaper = strings.NewReplacer("<", "&lt;", ">", "&gt;", "&", "&amp;", `"`, "&quot;", "'", "&#39;")
+
+func escapeXML(text string) string { return xmlEscaper.Replace(text) }
+
+// colourOf gives a named colour or "#rrggbb"; anything else the fallback.
+func colourOf(input, fallback string) string {
+	if c, ok := colours[input]; ok {
+		return c
+	}
+	if len(input) == 7 && input[0] == '#' {
+		if _, err := strconv.ParseUint(input[1:], 16, 32); err == nil {
+			return input
+		}
+	}
+	return fallback
+}
+
+// wrap breaks text into lines no wider than `width` pixels at a font size,
+// at most maxLines of them; what does not fit ends in an ellipsis.
+func wrap(text string, width, size float64, bold bool, maxLines int) []string {
+	fits := func(line string) bool { return TextWidth(line, size, bold) <= width }
+	var lines []string
+	line := ""
+	for _, word := range strings.Fields(text) {
+		// A word wider than a line is cut.
+		for !fits(word) {
+			cut := len([]rune(word)) - 1
+			for cut > 1 && !fits(string([]rune(word)[:cut])) {
+				cut--
+			}
+			if line != "" {
+				lines = append(lines, line)
+				line = ""
+			}
+			lines = append(lines, string([]rune(word)[:cut]))
+			word = string([]rune(word)[cut:])
+		}
+		switch {
+		case line == "":
+			line = word
+		case fits(line + " " + word):
+			line += " " + word
+		default:
+			lines = append(lines, line)
+			line = word
+		}
+	}
+	if line != "" {
+		lines = append(lines, line)
+	}
+	if len(lines) > maxLines {
+		lines = lines[:maxLines]
+		last := []rune(lines[maxLines-1])
+		for len(last) > 1 && !fits(string(last)+"…") {
+			last = last[:len(last)-1]
+		}
+		lines[maxLines-1] = strings.TrimRight(string(last), " ") + "…"
+	}
+	return lines
+}
+
+func page(inner string) string {
+	return fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="0 0 240 240"><rect width="240" height="240" fill="%s"/>%s</svg>`, background, inner)
+}
+
+func textLines(texts []string, y, size float64, fill string, bold bool, gap float64) string {
+	weight := 400
+	if bold {
+		weight = 700
+	}
+	var b strings.Builder
+	for i, text := range texts {
+		fmt.Fprintf(&b, `<text x="120" y="%.1f" text-anchor="middle" font-size="%g" font-weight="%d" fill="%s">%s</text>`,
+			y+float64(i)*size*gap, size, weight, fill, escapeXML(text))
+	}
+	return b.String()
+}
+
+func ring(colour string, width, opacity float64) string {
+	return fmt.Sprintf(`<circle cx="120" cy="120" r="%g" fill="none" stroke="%s" stroke-width="%g" opacity="%g"/>`, 120-width/2, colour, width, opacity)
+}
+
+// arc is part of a ring, clockwise from the top, for a share of 0..1.
+func arc(share float64, colour string) string {
+	const width = 14.0
+	r := 120 - width/2 - 2
+	if share >= 0.999 {
+		return fmt.Sprintf(`<circle cx="120" cy="120" r="%g" fill="none" stroke="%s" stroke-width="%g"/>`, r, colour, width)
+	}
+	if share <= 0 {
+		return ""
+	}
+	angle := share * 2 * math.Pi
+	large := 0
+	if share > 0.5 {
+		large = 1
+	}
+	return fmt.Sprintf(`<path d="M120 %g A%g %g 0 %d 1 %.2f %.2f" fill="none" stroke="%s" stroke-width="%g" stroke-linecap="round"/>`,
+		120-r, r, r, large, 120+r*math.Sin(angle), 120-r*math.Cos(angle), colour, width)
+}
+
+func icon(name, colour string, step int) string {
+	stroke := fmt.Sprintf(`fill="none" stroke="%s" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"`, colour)
+	switch name {
+	case "tick":
+		return fmt.Sprintf(`<path d="M96 62 L113 79 L146 44" %s/>`, stroke)
+	case "cross":
+		return fmt.Sprintf(`<path d="M100 42 L140 82 M140 42 L100 82" %s/>`, stroke)
+	case "question":
+		return fmt.Sprintf(`<text x="120" y="84" text-anchor="middle" font-size="64" font-weight="700" fill="%s">?</text>`, colour)
+	case "dash":
+		return fmt.Sprintf(`<path d="M98 62 L142 62" %s/>`, stroke)
+	}
+	// Dots; with a step, one of them is lit in turn.
+	var b strings.Builder
+	for i, x := range []int{96, 120, 144} {
+		radius, opacity := 8, 1.0
+		if step >= 0 && i != step%3 {
+			radius, opacity = 6, 0.35
+		}
+		fmt.Fprintf(&b, `<circle cx="%d" cy="62" r="%d" fill="%s" opacity="%g"/>`, x, radius, colour, opacity)
+	}
+	return b.String()
+}
+
+func statusCard(c Card) string {
+	how, ok := states[c.State]
+	if !ok {
+		how = states["working"]
+	}
+	titleSize := 28.0
+	if TextWidth(c.Title, titleSize, true) > 180 {
+		titleSize = 22
+	}
+	titleLines := wrap(c.Title, 186, titleSize, true, 2)
+	detailY := 128 + float64(len(titleLines))*titleSize*1.2
+	detailLines := wrap(c.Detail, 168-float64(len(titleLines)-1)*24, 16, false, 4-len(titleLines))
+	return page(ring(how.colour, 10, 1) + icon(how.icon, how.colour, c.step) +
+		textLines(titleLines, 124, titleSize, textColour, true, 1.2) +
+		textLines(detailLines, detailY, 16, dimColour, false, 1.25))
+}
+
+func valueText(value any) string {
+	switch v := value.(type) {
+	case nil:
+		return ""
+	case string:
+		return v
+	case float64:
+		return strconv.FormatFloat(v, 'f', -1, 64)
+	case json.Number:
+		return v.String()
+	}
+	return fmt.Sprint(value)
+}
+
+func valueCard(c Card) string {
+	text := valueText(c.Value)
+	size := 96.0
+	for size > 26 && TextWidth(text, size, true) > 190 {
+		size -= 4
+	}
+	return page(textLines(wrap(c.Label, 150, 18, false, 2), 58, 18, dimColour, false, 1.25) +
+		fmt.Sprintf(`<text x="120" y="%.1f" text-anchor="middle" font-size="%g" font-weight="700" fill="%s">%s</text>`,
+			128+size*0.3, size, colourOf(c.Color, textColour), escapeXML(text)) +
+		textLines(wrap(c.Unit, 140, 18, false, 1), 196, 18, dimColour, false, 1.25))
+}
+
+func progressCard(c Card) string {
+	share := math.Min(100, math.Max(0, c.Percent)) / 100
+	return page(`<circle cx="120" cy="120" r="111" fill="none" stroke="#1e293b" stroke-width="14"/>` +
+		arc(share, colourOf(c.Color, colours["blue"])) +
+		fmt.Sprintf(`<text x="120" y="134" text-anchor="middle" font-size="62" font-weight="700" fill="%s">%d<tspan font-size="28" fill="%s">%%</tspan></text>`,
+			textColour, int(math.Round(share*100)), dimColour) +
+		textLines(wrap(c.Label, 150, 16, false, 2), 164, 16, dimColour, false, 1.25))
+}
+
+func textCard(c Card) string {
+	colour := colourOf(c.Color, textColour)
+	// The largest size at which the text fits in the round window.
+	sizes := []float64{44, 36, 30, 26, 22, 18, 15}
+	for i, size := range sizes {
+		maxLines := int(156 / (size * 1.25))
+		lines := wrap(c.Text, 184, size, true, maxLines+1)
+		if len(lines) <= maxLines || i == len(sizes)-1 {
+			if len(lines) > maxLines {
+				lines = wrap(c.Text, 184, size, true, maxLines)
+			}
+			top := 120 - float64(len(lines)-1)*size*1.25/2 + size*0.35
+			return page(textLines(lines, top, size, colour, true, 1.25))
+		}
+	}
+	return page("")
+}
+
+// clockCard is what the display shows when nobody has anything to say.
+func clockCard(now time.Time) string {
+	var spokes strings.Builder
+	// Seven spokes, like the helm the display sits in.
+	for i := 0; i < 7; i++ {
+		sin, cos := math.Sincos(float64(i) * 2 * math.Pi / 7)
+		fmt.Fprintf(&spokes, `<path d="M%.1f %.1f L%.1f %.1f" stroke="#326ce5" stroke-width="6" stroke-linecap="round"/>`,
+			120+104*sin, 120-104*cos, 120+116*sin, 120-116*cos)
+	}
+	return page(spokes.String() +
+		fmt.Sprintf(`<text x="120" y="138" text-anchor="middle" font-size="68" font-weight="700" fill="%s">%s</text>`, textColour, now.Format("15:04")) +
+		textLines([]string{now.Format("Monday")}, 72, 18, dimColour, false, 1) +
+		textLines([]string{now.Format("2 January")}, 176, 18, dimColour, false, 1))
+}
+
+// timerCard is a countdown: a ring that runs down and the time left.
+func timerCard(c Card) string {
+	seconds := int(math.Max(0, math.Ceil(c.left)))
+	share := math.Min(1, math.Max(0, c.left/c.Seconds))
+	colour := colourOf(c.Color, colours["blue"])
+	if seconds <= 10 {
+		colour = colours["amber"]
+	}
+	text := fmt.Sprintf("%d:%02d", seconds/60, seconds%60)
+	size := 62.0
+	if seconds >= 3600 {
+		text = fmt.Sprintf("%d:%02d:%02d", seconds/3600, seconds/60%60, seconds%60)
+		size = 44
+	}
+	return page(`<circle cx="120" cy="120" r="111" fill="none" stroke="#1e293b" stroke-width="14"/>` + arc(share, colour) +
+		fmt.Sprintf(`<text x="120" y="%.1f" text-anchor="middle" font-size="%g" font-weight="700" fill="%s">%s</text>`, 120+size*0.36, size, textColour, text) +
+		textLines(wrap(c.Label, 150, 16, false, 2), 170, 16, dimColour, false, 1.25))
+}
+
+// timeupCard is the end of a countdown; the step makes it blink.
+func timeupCard(c Card) string {
+	opacity, fill := 1.0, textColour
+	if c.step%2 == 1 {
+		opacity, fill = 0.25, dimColour
+	}
+	return page(ring(colours["amber"], 14, opacity) +
+		textLines([]string{"Time's up"}, 124, 32, fill, true, 1) +
+		textLines(wrap(c.Label, 160, 16, false, 2), 156, 16, dimColour, false, 1.25))
+}
+
+// svgFor gives the SVG for a card that stands still. The error is fit to be
+// shown to whoever sent the card.
+func svgFor(c Card) (string, error) {
+	switch c.Kind {
+	case "status":
+		if c.State == "" {
+			c.State = "working"
+		}
+		if _, ok := states[c.State]; !ok {
+			return "", fmt.Errorf("unknown state %q; use one of %s", c.State, strings.Join(stateNames, ", "))
+		}
+		if c.step == 0 && c.State == "working" {
+			c.step = -1 // all dots lit, unless told which
+		}
+		return statusCard(c), nil
+	case "value":
+		return valueCard(c), nil
+	case "progress":
+		return progressCard(c), nil
+	case "text":
+		if strings.TrimSpace(c.Text) == "" {
+			return "", errors.New("text is empty")
+		}
+		return textCard(c), nil
+	case "svg":
+		if !strings.Contains(c.SVG, "<svg") {
+			return "", errors.New("svg must be an SVG document")
+		}
+		if len(c.SVG) > 400_000 {
+			return "", errors.New("svg is too large (400 kB at most)")
+		}
+		return c.SVG, nil
+	}
+	return "", fmt.Errorf("unknown kind %q; use one of %s", c.Kind, strings.Join(kinds, ", "))
+}

@@ -18,7 +18,7 @@ use core::net::Ipv4Addr;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use embassy_executor::Spawner;
-use embassy_futures::select::{Either, select};
+use embassy_futures::select::{Either, Either3, select, select3};
 use embassy_net::dns::DnsQueryType;
 use embassy_net::tcp::TcpSocket;
 use embassy_net::udp::{PacketMetadata, UdpSocket};
@@ -40,7 +40,7 @@ use esp_radio::wifi::scan::ScanConfig;
 use esp_radio::wifi::sta::{ScanMethod, StationConfig};
 use esp_radio::wifi::{
     AuthenticationMethod, AuthenticationMethodConfig, Config, ControllerConfig, Interface,
-    WifiController,
+    PowerSaveMode, WifiController,
 };
 use esp_storage::FlashStorage;
 use log::{info, warn};
@@ -57,7 +57,9 @@ const SERVER_PORT: u16 = 443;
 const DEV_SERVER: Option<&str> = option_env!("PORTHOLE_DEV_SERVER");
 /// The key that proves to the server that this is the display.
 const DEVICE_KEY: &str = include_str!("../device.key");
-const FIRMWARE: &str = "1";
+/// Told to the server on connecting. From 2 on, the display says "ok" after
+/// each picture it has painted.
+const FIRMWARE: &str = "2";
 
 /// The display's own hotspot, opened when it can't join a Wi-Fi network.
 pub const HOTSPOT_NAME: &str = "Porthole";
@@ -91,6 +93,10 @@ pub struct Piece {
 /// Pieces on their way to the display. The connection waits when this is
 /// full, so the server can never send faster than the display paints.
 pub static PIECES: Channel<CriticalSectionRawMutex, Piece, 2> = Channel::new();
+
+/// Raised by the painter when it has painted the last piece of a picture;
+/// the server sends the next picture only when it hears of it.
+pub static PAINTED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 
 static SETUP_MODE: AtomicBool = AtomicBool::new(false);
 static SERVER_REACHED: AtomicBool = AtomicBool::new(false);
@@ -240,6 +246,12 @@ fn hotspot_config() -> AccessPointConfig {
 /// Joins the saved network and keeps it joined; falls back to the hotspot.
 #[embassy_executor::task]
 async fn wifi_task(mut controller: WifiController<'static>, home: Option<StationConfig>) {
+    // Left to itself the radio naps between the router's beacons and gets
+    // its packets in batches, which makes moving pictures stutter. The
+    // display is on a cable, so it can stay awake.
+    if let Err(error) = controller.set_power_saving(PowerSaveMode::None) {
+        warn!("keeping the radio awake: {error:?}");
+    }
     if home.is_some() {
         let mut joined = false;
         for attempt in 1..=JOIN_TRIES {
@@ -662,6 +674,7 @@ async fn talk_to_server<S: Read + Write>(stream: &mut S, host: &str) -> Result<(
     .await?;
     SERVER_REACHED.store(true, Ordering::Relaxed);
     info!("connected to the server");
+    PAINTED.reset();
 
     let mut last_heard = Instant::now();
     let mut next_heartbeat = Instant::now() + HEARTBEAT;
@@ -694,24 +707,31 @@ async fn talk_to_server<S: Read + Write>(stream: &mut S, host: &str) -> Result<(
             have -= frame.len;
         }
 
-        match select(
+        match select3(
             stream.read(&mut received[have..]),
             Timer::at(next_heartbeat),
+            PAINTED.wait(),
         )
         .await
         {
-            Either::First(Ok(0)) | Either::First(Err(_)) => return Err("connection lost"),
-            Either::First(Ok(len)) => {
+            Either3::First(Ok(0)) | Either3::First(Err(_)) => return Err("connection lost"),
+            Either3::First(Ok(len)) => {
                 have += len;
                 last_heard = Instant::now();
+                // Pings are for quiet times only: breaking off a read in
+                // the middle of a picture could lose part of it.
+                next_heartbeat = Instant::now() + HEARTBEAT;
             }
-            Either::Second(()) => {
+            Either3::Second(()) => {
                 if last_heard.elapsed() > SILENCE_LIMIT {
                     return Err("the server went silent");
                 }
                 send(stream, &rng, ws::Kind::Text, b"ping").await?;
                 next_heartbeat = Instant::now() + HEARTBEAT;
             }
+            // The server sends nothing more until it has this answer, so
+            // no read is under way that this could break off.
+            Either3::Third(()) => send(stream, &rng, ws::Kind::Text, b"ok").await?,
         }
     }
 }

@@ -1,15 +1,16 @@
-FROM node:22-bookworm-slim
-# The fonts the cards are drawn with.
-RUN apt-get update \
- && apt-get install -y --no-install-recommends fonts-inter fonts-dejavu-core \
- && rm -rf /var/lib/apt/lists/*
-WORKDIR /app
-COPY package.json package-lock.json ./
-RUN npm ci --omit=dev && npm cache clean --force
-COPY src ./src
-# Fail the build if the fonts are not found: cards without text are useless.
-RUN node -e "import('./src/render.js').then(({render})=>{const lit=render('<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 240\"><text x=\"60\" y=\"130\" font-size=\"40\" fill=\"white\">Ahoy</text></svg>').pixels.filter(Boolean).length;if(lit<200){console.error('no text drawn');process.exit(1)}})"
-USER node
+FROM golang:1.26 AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 go test ./... \
+ && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /porthole .
+
+# Nothing but the program: no shell, no package manager, no libraries. The
+# fonts and the time zones are inside it.
+FROM scratch
+COPY --from=build /porthole /porthole
+USER 1000:1000
 ENV PORT=8080
 EXPOSE 8080
-CMD ["node", "src/index.js"]
+ENTRYPOINT ["/porthole"]

@@ -156,10 +156,14 @@ impl Iterator for Pixels<'_> {
     }
 }
 
+/// Set in a piece's first byte if it is the last of its picture.
+const LAST: u8 = 0x80;
+
 /// Where a piece goes and what it holds; None if it makes no sense.
 fn unpack(piece: &Piece) -> Option<(u16, u16, u16, u16, Pixels<'_>)> {
     let bytes = piece.bytes.get(..piece.len)?;
     let (&[mode, x, y, width, height], pixels) = bytes.split_first_chunk::<5>()?;
+    let mode = mode & !LAST;
     let (x, y, width, height) = (x as u16, y as u16, width as u16, height as u16);
     if !(1..=2).contains(&mode) || width == 0 || height == 0 || x + width > SIDE || y + height > SIDE {
         return None;
@@ -198,7 +202,7 @@ async fn main(spawner: Spawner) -> ! {
     let spi = Spi::new(
         peripherals.SPI2,
         SpiConfig::default()
-            .with_frequency(Rate::from_mhz(8))
+            .with_frequency(Rate::from_mhz(20))
             .with_mode(Mode::_0),
     )
     .unwrap()
@@ -258,12 +262,18 @@ async fn main(spawner: Spawner) -> ! {
         }
 
         match select(net::PIECES.receive(), Timer::after(Duration::from_millis(500))).await {
-            Either::First(piece) => match unpack(&piece) {
-                Some((x, y, width, height, pixels)) => {
-                    let _ = display.set_pixels(x, y, x + width - 1, y + height - 1, pixels);
+            Either::First(piece) => {
+                match unpack(&piece) {
+                    Some((x, y, width, height, pixels)) => {
+                        let _ = display.set_pixels(x, y, x + width - 1, y + height - 1, pixels);
+                    }
+                    None => warn!("a piece of picture made no sense"),
                 }
-                None => warn!("a piece of picture made no sense"),
-            },
+                // Tell the server the picture is up, so it sends the next.
+                if piece.len > 0 && piece.bytes[0] & LAST != 0 {
+                    net::PAINTED.signal(());
+                }
+            }
             Either::Second(()) => {}
         }
     }
