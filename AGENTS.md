@@ -89,6 +89,12 @@ it by itself, as fast as it can paint and whatever the network does. The
 server then sends that display nothing until something else is shown. One
 that does not fit is streamed picture by picture as above.
 
+The clock is such a programme too: one dot round the rim lights up every
+second. Each minute the server draws the minute's sixty pictures (`clock`
+in `screen.go`; two renders, pieced together) and a display plays the rest
+of the minute by itself, so an idle display causes one small upload a
+minute and nothing else. The face is `clockCard` in `cards.go`.
+
 ### The wire format
 
 Described at the top of `wire.go`; `firmware/src/bin/main.rs` (`Pixels`,

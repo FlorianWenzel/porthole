@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	stddraw "image/draw"
 	"image/png"
 	"sync"
 	"time"
@@ -61,8 +62,12 @@ func mustDraw(svg string) *Frame {
 type motion struct {
 	every time.Duration
 	draw  func(now time.Time) *Frame // nil when the card is over
-	// The same as something a display can play by itself, if it can be.
+	// The same as something a display can play by itself, if it can be:
+	// either made once, or made for the moment it is asked for.
 	programme *programme
+	live      func(now time.Time) *programme
+	// Tells one motion from the next.
+	id uint64
 }
 
 // A Display is one connected display.
@@ -73,9 +78,11 @@ type Display struct {
 	acks bool
 	// capacity is the longest programme the display can hold, in bytes.
 	capacity int
-	// playing is the programme the display is playing by itself, and
-	// unknown the pixels of which the server no longer knows the colour.
+	// playing is the programme the display is playing by itself (and
+	// playingID the motion it belongs to), and unknown the pixels of which
+	// the server no longer knows the colour.
 	playing   *programme
+	playingID uint64
 	unknown   []bool
 	shown     []uint16
 	busy      bool
@@ -97,6 +104,7 @@ type Screen struct {
 	drawnAt  time.Time
 	frame    *Frame
 	minute   int // the minute the clock shows
+	motions  uint64
 	onceKey  string
 	onceWas  *Frame
 }
@@ -127,6 +135,10 @@ func (s *Screen) Show(card Card) error {
 		if first, err = drawFrame(svg); err != nil {
 			return err
 		}
+	}
+	if move != nil {
+		s.motions++
+		move.id = s.motions
 	}
 	s.card, s.shownAt, s.motion, s.drawnAt = &card, now, move, now
 	s.expires = time.Time{}
@@ -250,14 +262,41 @@ func (s *Screen) Clear() {
 }
 
 func (s *Screen) clear() {
-	s.card, s.motion, s.expires, s.shownAt = nil, nil, time.Time{}, s.now()
+	s.card, s.expires, s.shownAt = nil, time.Time{}, s.now()
 	s.clock()
 }
 
+// clock shows the clock for the minute that is now. Its seconds move: the
+// sixty pictures of the minute are drawn here, and a display with room for
+// them plays the rest of the minute by itself.
 func (s *Screen) clock() {
 	now := s.now().In(s.zone)
 	s.minute = now.Hour()*60 + now.Minute()
-	s.put(mustDraw(clockCard(now)))
+	start := now.Add(-time.Duration(now.Second())*time.Second - time.Duration(now.Nanosecond()))
+	// Two pictures are drawn, with no dot lit and with all of them; the
+	// sixty of the minute are pieced together from the two.
+	none, all := mustDraw(clockCard(start, -1)).picture, mustDraw(clockCard(start, 59)).picture
+	var seconds [60]*Frame
+	picture := none
+	for i := range seconds {
+		next := image.NewRGBA(picture.Bounds())
+		copy(next.Pix, picture.Pix)
+		x, y := podAt(i)
+		around := image.Rect(int(x)-5, int(y)-5, int(x)+6, int(y)+6)
+		stddraw.Draw(next, around, all, around.Min, stddraw.Src)
+		picture = next
+		seconds[i] = &Frame{next, toPixels(next)}
+	}
+	second := func(now time.Time) int { return max(0, min(int(now.Sub(start)/time.Second), 59)) }
+	s.motions++
+	s.motion = &motion{
+		id:    s.motions,
+		every: 50 * time.Millisecond,
+		draw:  func(now time.Time) *Frame { return seconds[second(now)] },
+		live:  func(now time.Time) *programme { return newProgramme(seconds[second(now):], time.Second, false) },
+	}
+	s.drawnAt = s.now()
+	s.put(seconds[now.Second()])
 }
 
 // Tick does whatever is due: the next picture of a card that moves, the end
@@ -270,6 +309,8 @@ func (s *Screen) Tick() {
 	switch {
 	case s.card != nil && !s.expires.IsZero() && !now.Before(s.expires):
 		s.clear()
+	case s.card == nil && func() bool { local := now.In(s.zone); return local.Hour()*60+local.Minute() != s.minute }():
+		s.clock()
 	case s.motion != nil && now.Sub(s.drawnAt) >= s.motion.every:
 		s.drawnAt = now
 		frame := s.motion.draw(now)
@@ -277,10 +318,6 @@ func (s *Screen) Tick() {
 			s.clear()
 		} else if frame != s.frame {
 			s.put(frame)
-		}
-	case s.card == nil:
-		if local := now.In(s.zone); local.Hour()*60+local.Minute() != s.minute {
-			s.clock()
 		}
 	}
 	for d := range s.displays {
@@ -348,11 +385,7 @@ func (s *Screen) done(d *Display) {
 // If what is showing is an animation the display can hold, it is sent once,
 // whole, and the display plays it by itself from then on.
 func (s *Screen) bring(d *Display) {
-	var wanted *programme
-	if s.motion != nil && s.motion.programme != nil && len(s.motion.programme.steps) <= d.capacity {
-		wanted = s.motion.programme
-	}
-	if d.playing != nil && d.playing == wanted {
+	if d.playing != nil && s.motion != nil && d.playingID == s.motion.id {
 		return // it needs nothing from us
 	}
 	if d.busy {
@@ -367,6 +400,16 @@ func (s *Screen) bring(d *Display) {
 		// stopped, nobody knows.
 		d.shown, d.unknown, d.playing = d.playing.first.pixels, d.playing.touched, nil
 	}
+	var wanted *programme
+	if s.motion != nil && d.capacity > 0 {
+		wanted = s.motion.programme
+		if wanted == nil && s.motion.live != nil {
+			wanted = s.motion.live(s.now())
+		}
+		if wanted != nil && len(wanted.steps) > d.capacity {
+			wanted = nil
+		}
+	}
 	target := s.frame.pixels
 	if wanted != nil {
 		target = wanted.first.pixels
@@ -375,7 +418,7 @@ func (s *Screen) bring(d *Display) {
 	d.shown, d.unknown = target, nil
 	if wanted != nil {
 		messages = append(messages, wanted.messages()...)
-		d.playing = wanted
+		d.playing, d.playingID = wanted, s.motion.id
 	}
 	if len(messages) == 0 {
 		return
@@ -384,8 +427,16 @@ func (s *Screen) bring(d *Display) {
 		messages[len(messages)-1][0] |= lastFlag
 	}
 	d.busy, d.busySince = true, s.now()
-	d.sent++
-	d.out <- messages // never blocks: one picture at a time
+	select {
+	case d.out <- messages:
+		d.sent++
+	default:
+		// The last picture has not even left yet: the connection is stuck.
+		// Nothing may wait for it here, or one dead display would hold up
+		// everything. What it shows is unknown from now on; try again
+		// when the patience with it runs out.
+		d.shown, d.unknown, d.playing, d.playingID, d.stale = nil, nil, nil, 0, true
+	}
 }
 
 // Described is what someone gets who asks what the display shows.

@@ -43,7 +43,7 @@ func TestCardSheet(t *testing.T) {
 		t.Skip("no file named")
 	}
 	now := time.Date(2026, 11, 29, 14, 0, 0, 0, time.UTC)
-	svgs := []string{clockCard(now)}
+	svgs := []string{clockCard(now, 34)}
 	for _, card := range []Card{
 		{Kind: "status", State: "working", Title: "Running tests", Detail: "42 of 310 done", step: 1},
 		{Kind: "status", State: "waiting", Title: "Your turn", Detail: "Permission needed to push to main"},

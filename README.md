@@ -8,7 +8,8 @@ The server gives Claude a handful of tools (over MCP) for putting things on
 the screen: what it is working on, a number worth watching, a progress ring,
 a few words, a countdown, or any picture or short animation it cares to
 write as SVG. When nobody has
-anything to say, it is a clock.
+anything to say, it is a clock, with a ring of dots that come up one a
+second like pods becoming ready.
 
 ![The cards the display can show](docs/cards.png)
 

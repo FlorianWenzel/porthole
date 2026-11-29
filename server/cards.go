@@ -267,19 +267,45 @@ func textCard(c Card) string {
 	return page("")
 }
 
-// clockCard is what the display shows when nobody has anything to say.
-func clockCard(now time.Time) string {
-	var spokes strings.Builder
-	// Seven spokes, like the helm the display sits in.
+// helmWheel draws a small ship's wheel of seven spokes, turned by an angle.
+func helmWheel(cx, cy, r, turn float64, colour string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, `<circle cx="%g" cy="%g" r="%.1f" fill="none" stroke="%s" stroke-width="2.5"/>`, cx, cy, r*0.62, colour)
 	for i := 0; i < 7; i++ {
-		sin, cos := math.Sincos(float64(i) * 2 * math.Pi / 7)
-		fmt.Fprintf(&spokes, `<path d="M%.1f %.1f L%.1f %.1f" stroke="#326ce5" stroke-width="6" stroke-linecap="round"/>`,
-			120+104*sin, 120-104*cos, 120+116*sin, 120-116*cos)
+		sin, cos := math.Sincos(float64(i)*2*math.Pi/7 + turn)
+		fmt.Fprintf(&b, `<line x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f" stroke="%s" stroke-width="2.5" stroke-linecap="round"/>`,
+			cx+r*0.2*sin, cy-r*0.2*cos, cx+r*sin, cy-r*cos, colour)
 	}
-	return page(spokes.String() +
-		fmt.Sprintf(`<text x="120" y="138" text-anchor="middle" font-size="68" font-weight="700" fill="%s">%s</text>`, textColour, now.Format("15:04")) +
-		textLines([]string{now.Format("Monday")}, 72, 18, dimColour, false, 1) +
-		textLines([]string{now.Format("2 January")}, 176, 18, dimColour, false, 1))
+	fmt.Fprintf(&b, `<circle cx="%g" cy="%g" r="%.1f" fill="%s"/>`, cx, cy, r*0.2, colour)
+	return b.String()
+}
+
+// Where the clock's dot for a second sits.
+func podAt(second int) (x, y float64) {
+	sin, cos := math.Sincos(float64(second) * math.Pi / 30)
+	return 120 + 113*sin, 120 - 113*cos
+}
+
+// clockCard is what the display shows when nobody has anything to say: the
+// hours over the minutes, and round the rim one dot for every second of the
+// minute, which light up one by one like pods becoming ready (here, those
+// up to `lit`). A small helm turns a notch with every minute.
+func clockCard(now time.Time, lit int) string {
+	const kubernetesBlue = "#326ce5"
+	var pods strings.Builder
+	for i := 0; i < 60; i++ {
+		x, y := podAt(i)
+		radius, colour := 2.0, "#1e293b"
+		if i <= lit {
+			radius, colour = 3.2, kubernetesBlue
+		}
+		fmt.Fprintf(&pods, `<circle cx="%.1f" cy="%.1f" r="%g" fill="%s"/>`, x, y, radius, colour)
+	}
+	return page(pods.String() +
+		helmWheel(196, 118, 17, float64(now.Minute())*math.Pi/30, kubernetesBlue) +
+		fmt.Sprintf(`<text x="104" y="112" text-anchor="middle" font-size="88" font-weight="700" fill="%s">%s</text>`, textColour, now.Format("15")) +
+		fmt.Sprintf(`<text x="104" y="188" text-anchor="middle" font-size="88" font-weight="700" fill="%s">%s</text>`, kubernetesBlue, now.Format("04")) +
+		fmt.Sprintf(`<text x="196" y="158" text-anchor="middle" font-size="13" font-family="monospace" fill="#64748b">%s</text>`, strings.ToLower(now.Format("Mon 2"))))
 }
 
 // timerCard is a countdown: a ring that runs down and the time left.

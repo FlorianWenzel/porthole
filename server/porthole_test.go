@@ -361,12 +361,18 @@ func TestCardsThatMove(t *testing.T) {
 	if screen.Describe().Showing != "clock" {
 		t.Error("the card outlived its time")
 	}
+	clock.add(300 * time.Millisecond)
 	if changes() {
-		t.Error("the clock changed within its minute")
+		t.Error("the clock changed within a second")
 	}
-	clock.add(time.Minute)
+	clock.add(time.Second)
 	if !changes() {
-		t.Error("the clock stands still")
+		t.Error("the clock's seconds stand still")
+	}
+	before := screen.minute
+	clock.add(time.Minute)
+	if !changes() || screen.minute == before {
+		t.Error("the clock's minutes stand still")
 	}
 }
 
@@ -409,6 +415,20 @@ func TestADisplayIsNotSentMoreThanItCanPaint(t *testing.T) {
 	screen.Tick()
 	if !take() {
 		t.Error("a silent display blocks its pictures for good")
+	}
+	// Nor may a display whose connection is stuck hold up anything: its
+	// pictures are dropped, and it gets a whole one when it comes back.
+	for i := 0; i < 3; i++ {
+		_ = screen.Show(Card{Kind: "value", Value: float64(i)})
+		clock.add(ackPatience + time.Second)
+		screen.Tick() // would hang here if it waited for the display
+	}
+	if !take() || take() {
+		t.Error("a stuck display should have exactly one picture waiting")
+	}
+	screen.Sent(display)
+	if !take() {
+		t.Error("a display that came back was sent nothing")
 	}
 	screen.Disconnect(display)
 	_ = screen.Show(Card{Kind: "value", Value: "y"}) // must not panic on the closed channel
@@ -567,6 +587,31 @@ func TestADisplayPlaysAShortAnimationByItself(t *testing.T) {
 	deliver()
 	if !play.loaded || play.count != 3 {
 		t.Errorf("working dots: %d steps, loaded %v", play.count, play.loaded)
+	}
+	// The clock: the rest of its minute is a programme, and the next
+	// minute brings the next.
+	screen.Clear()
+	deliver()
+	second := clock.now().Second()
+	if !play.loaded || play.count != 59-second || play.again || play.every != time.Second {
+		t.Errorf("the clock at second %d: %d steps, loaded %v", second, play.count, play.loaded)
+	}
+	for n := 0; n < play.count; n++ {
+		play.step(t, n)
+	}
+	clock.add(time.Duration(59-second) * time.Second)
+	screen.Tick()
+	if !slices.Equal(play.glass, screen.frame.pixels) {
+		t.Error("at the end of the minute the display and the server disagree")
+	}
+	if deliver() != 0 {
+		t.Error("the clock was sent something within its minute")
+	}
+	clock.add(time.Second)
+	screen.Tick()
+	deliver()
+	if !play.loaded || play.count != 59 || !slices.Equal(play.glass, screen.frame.pixels) {
+		t.Errorf("the next minute: %d steps, loaded %v", play.count, play.loaded)
 	}
 	// One that does not start again ends on its last picture.
 	no := false
