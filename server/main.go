@@ -146,7 +146,11 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
+		// Show it at once, on the clock or on a waiting letter.
 		s.screen.Refresh()
+		if s.page != nil {
+			s.page.ShowPost()
+		}
 		writeJSON(w, http.StatusOK, s.screen.Describe())
 	case route == "GET /api/screen.png":
 		w.Header().Set("Content-Type", "image/png")
