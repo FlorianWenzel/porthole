@@ -6,31 +6,44 @@
 <meta name="robots" content="noindex">
 <title>Porthole</title>
 <style>
-  :root { --bg: #14110b; --card: #1f1a11; --line: #3a3120; --ink: #f3e7c6; --dim: #a8986c; --gold: #e2b33c; --bad: #e07a5f; }
+  :root { --bg: #14110b; --card: #1f1a11; --line: #3a3120; --ink: #f3e7c6; --dim: #a8986c; --gold: #e2b33c; --bad: #e07a5f; --paper: #ead9b0; --brown: #3d2712; }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.45 Georgia, "Times New Roman", serif; }
   main { max-width: 480px; margin: 0 auto; padding: 20px 16px 48px; }
   h1 { font-size: 26px; font-weight: normal; font-style: italic; margin: 6px 0 18px; text-align: center; color: var(--gold); }
   section { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px; margin-bottom: 16px; }
   h2 { margin: 0 0 12px; font: 600 13px/1 system-ui, sans-serif; letter-spacing: 0.1em; text-transform: uppercase; color: var(--dim); }
+  p { margin: 0 0 12px; }
   .glass { display: block; width: 180px; height: 180px; margin: 0 auto 12px; border-radius: 50%; border: 5px solid #6f5620; background: #000; }
   .status { text-align: center; color: var(--dim); font-size: 15px; margin: 0; }
   label { display: block; font: 15px system-ui, sans-serif; color: var(--dim); margin: 0 0 6px; }
-  input, textarea, select { width: 100%; font: 17px Georgia, serif; color: var(--ink); background: #120f09; border: 1px solid var(--line); border-radius: 10px; padding: 11px; margin-bottom: 12px; }
-  textarea { min-height: 84px; resize: vertical; }
-  input:focus, textarea:focus, select:focus, button:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
+  input, textarea { width: 100%; font: 17px Georgia, serif; color: var(--ink); background: #120f09; border: 1px solid var(--line); border-radius: 10px; padding: 11px; margin-bottom: 12px; }
+  textarea { min-height: 96px; resize: vertical; }
+  input:focus, textarea:focus, button:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
   .row { display: flex; gap: 10px; }
   .row > * { flex: 1; }
   button { font: 600 16px system-ui, sans-serif; border-radius: 12px; padding: 13px; border: 1px solid var(--line); background: #2a2315; color: var(--ink); width: 100%; }
   button.main { background: var(--gold); border-color: var(--gold); color: #241b05; }
+  button.quiet { background: none; border: 0; color: var(--dim); font-weight: 400; text-decoration: underline; padding: 8px; }
   button:disabled { opacity: 0.5; }
   .faces { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
   .faces button { padding: 0; border: 0; background: none; border-radius: 50%; aspect-ratio: 1; }
   .faces img { display: block; width: 100%; border-radius: 50%; border: 3px solid var(--line); }
   .faces button[aria-pressed="true"] img { border-color: var(--gold); box-shadow: 0 0 0 2px var(--gold); }
+  .swatches { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .swatches button { width: 38px; height: 38px; padding: 0; border-radius: 50%; border: 3px solid var(--line); flex: none; }
+  .swatches button[aria-pressed="true"] { border-color: var(--ink); }
+  .swatches button.own { width: auto; height: 38px; border-radius: 19px; padding: 0 14px; font-weight: 400; font-size: 14px; }
+  .swatches input[type="color"] { width: 44px; height: 38px; padding: 2px; margin: 0; flex: none; }
+  .letter { background: var(--paper); color: var(--brown); border-radius: 12px; padding: 14px; margin-bottom: 10px; }
+  .letter .words { font-style: italic; font-weight: bold; font-size: 19px; margin: 0 0 8px; overflow-wrap: anywhere; }
+  .letter .who { display: flex; justify-content: space-between; align-items: center; gap: 10px; font: 14px system-ui, sans-serif; color: #7b5a34; }
+  .letter button { width: auto; padding: 8px 14px; background: var(--brown); border: 0; color: var(--paper); font-size: 14px; }
   .note { color: var(--dim); font-size: 15px; margin: 8px 0 0; }
+  .good { color: var(--gold); }
   .problem { color: var(--bad); font: 15px system-ui, sans-serif; margin: 8px 0 0; }
   .count { float: right; font: 13px system-ui, sans-serif; color: var(--dim); }
+  .trap { position: absolute; left: -9999px; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -38,13 +51,30 @@
 <main>
   <h1 id="title">Porthole</h1>
 
-  <section id="door" hidden>
-    <h2 data-t="code"></h2>
-    <input id="code" type="password" inputmode="numeric" autocomplete="off" maxlength="64">
-    <button class="main" id="enter" data-t="enter"></button>
-    <p class="problem" id="doorProblem" hidden></p>
-  </section>
+  <!-- for everyone: write a letter -->
+  <div id="outside" hidden>
+    <section>
+      <h2 data-t="letter"></h2>
+      <p data-t="invite"></p>
+      <label for="text"><span data-t="words"></span> <span class="count" id="count">0/140</span></label>
+      <textarea id="text" maxlength="140"></textarea>
+      <label for="from" data-t="from"></label>
+      <input id="from" maxlength="24" autocomplete="given-name">
+      <input class="trap" id="website" tabindex="-1" autocomplete="off" aria-hidden="true">
+      <button class="main" id="send" data-t="send"></button>
+      <p class="problem" id="letterProblem" hidden></p>
+      <p class="note good" id="sent" hidden></p>
+    </section>
+    <button class="quiet" id="toDoor" data-t="mine"></button>
+    <section id="door" hidden>
+      <h2 data-t="code"></h2>
+      <input id="code" type="password" inputmode="numeric" autocomplete="off" maxlength="64">
+      <button class="main" id="enter" data-t="enter"></button>
+      <p class="problem" id="doorProblem" hidden></p>
+    </section>
+  </div>
 
+  <!-- for whoever has the code -->
   <div id="inside" hidden>
     <section>
       <img class="glass" id="glass" alt="">
@@ -52,17 +82,10 @@
     </section>
 
     <section>
-      <h2 data-t="letter"></h2>
-      <label for="text"><span data-t="words"></span> <span class="count" id="count">0/140</span></label>
-      <textarea id="text" maxlength="140"></textarea>
-      <div class="row">
-        <div><label for="from" data-t="from"></label><input id="from" maxlength="24" autocomplete="given-name"></div>
-        <div><label for="minutes" data-t="stays"></label>
-          <select id="minutes"><option value="10">10 min</option><option value="30" selected>30 min</option><option value="120">2 h</option><option value="480">8 h</option></select></div>
-      </div>
-      <button class="main" id="send" data-t="send"></button>
-      <p class="problem" id="letterProblem" hidden></p>
-      <p class="note" id="sent" hidden></p>
+      <h2 data-t="post"></h2>
+      <div id="letters"></div>
+      <p class="note" id="noPost" data-t="noPost" style="margin:0"></p>
+      <button id="readAll" data-t="readAll" hidden></button>
     </section>
 
     <section>
@@ -71,6 +94,11 @@
     </section>
 
     <section>
+      <h2 data-t="marks"></h2>
+      <div class="swatches" id="swatches"></div>
+    </section>
+
+    <section id="placeSection" hidden>
       <h2 data-t="place"></h2>
       <p class="note" style="margin:0 0 10px"><span data-t="skyOf"></span> <strong id="placeNow"></strong></p>
       <div class="row">
@@ -92,32 +120,41 @@
       </div>
     </section>
 
-    <section>
-      <button id="clear" data-t="clock"></button>
-    </section>
+    <button class="quiet" id="leave" data-t="leave"></button>
   </div>
 </main>
 <script>
 (() => {
   const words = {
-    en: { code: "The code", enter: "Open", wrong: "That is not the code.", closed: "Too many tries. Closed for a quarter of an hour.",
-      letter: "Send a letter", words: "Your words", from: "From", stays: "Stays for", send: "Send", sent: "Delivered.",
-      empty: "Write something first.", face: "Clock face", countdown: "Count down to", until: "What", day: "When",
-      save: "Save", none: "No countdown", clock: "Show the clock", place: "Whose sky", skyOf: "The ceiling shows the sky over", search: "Search", nowhere: "No such place found.", on: "The display is on.", off: "The display is not connected.",
-      failed: "That did not work. Try again." },
-    de: { code: "Der Code", enter: "Öffnen", wrong: "Das ist nicht der Code.", closed: "Zu viele Versuche. Für eine Viertelstunde geschlossen.",
-      letter: "Eulenpost", words: "Deine Worte", from: "Von", stays: "Bleibt für", send: "Abschicken", sent: "Zugestellt.",
-      empty: "Schreib erst etwas.", face: "Zifferblatt", countdown: "Countdown", until: "Was", day: "Wann",
-      save: "Speichern", none: "Kein Countdown", clock: "Uhr zeigen", place: "Wessen Himmel", skyOf: "Die Decke zeigt den Himmel über", search: "Suchen", nowhere: "Keinen solchen Ort gefunden.", on: "Der Schnatz ist an.", off: "Der Schnatz ist nicht verbunden.",
-      failed: "Das hat nicht geklappt. Bitte noch einmal." },
+    en: { letter: "Send a letter", invite: "Write a few words. They appear on the display and stay until they have been read.",
+      words: "Your words", from: "From", send: "Send", sent: "Delivered. The owl is on its way.", empty: "Write something first.",
+      full: "The letter box is full. Try again later.", slow: "That is a lot of letters. Try again in a while.", failed: "That did not work. Try again.",
+      mine: "This is my display", code: "The code", enter: "Open", wrong: "That is not the code.", closed: "Too many tries. Closed for a quarter of an hour.",
+      post: "Letters", noPost: "No letters waiting.", read: "Read", readAll: "All read", unsigned: "unsigned",
+      face: "Clock face", marks: "Colour of the seconds", own: "The face's own",
+      place: "Whose sky", skyOf: "The ceiling shows the sky over", search: "Search", nowhere: "No such place found.",
+      countdown: "Count down to", until: "What", day: "When", save: "Save", none: "No countdown",
+      on: "The display is on.", off: "The display is not connected.", leave: "Leave" },
+    de: { letter: "Eulenpost", invite: "Schreib ein paar Worte. Sie erscheinen auf dem Schnatz und bleiben, bis sie gelesen sind.",
+      words: "Deine Worte", from: "Von", send: "Abschicken", sent: "Zugestellt. Die Eule ist unterwegs.", empty: "Schreib erst etwas.",
+      full: "Der Briefkasten ist voll. Versuch es später noch einmal.", slow: "Das sind viele Briefe. Versuch es etwas später noch einmal.", failed: "Das hat nicht geklappt. Bitte noch einmal.",
+      mine: "Das ist mein Schnatz", code: "Der Code", enter: "Öffnen", wrong: "Das ist nicht der Code.", closed: "Zu viele Versuche. Für eine Viertelstunde geschlossen.",
+      post: "Post", noPost: "Keine Post da.", read: "Gelesen", readAll: "Alles gelesen", unsigned: "ohne Absender",
+      face: "Zifferblatt", marks: "Farbe der Sekunden", own: "Wie das Zifferblatt",
+      place: "Wessen Himmel", skyOf: "Die Decke zeigt den Himmel über", search: "Suchen", nowhere: "Keinen solchen Ort gefunden.",
+      countdown: "Countdown", until: "Was", day: "Wann", save: "Speichern", none: "Kein Countdown",
+      on: "Der Schnatz ist an.", off: "Der Schnatz ist nicht verbunden.", leave: "Abmelden" },
   };
+  const COLOURS = ["#e2b33c", "#f3dc9a", "#c9d1d3", "#c08a4a", "#ffffff", "#d7263d", "#2fa36b", "#3f7fe0", "#f2c230", "#b46bd6"];
   const $ = (id) => document.getElementById(id);
   let t = words.en;
+  let lang = "en";
   let state = null;
 
-  function speak(lang, title) {
-    t = words[lang] || words.en;
-    document.documentElement.lang = lang || "en";
+  function speak(to, title) {
+    lang = words[to] ? to : "en";
+    t = words[lang];
+    document.documentElement.lang = lang;
     for (const node of document.querySelectorAll("[data-t]")) node.textContent = t[node.dataset.t];
     if (title) { $("title").textContent = title; document.title = title; }
   }
@@ -130,16 +167,40 @@
   }
 
   function refreshGlass() { $("glass").src = "/page/screen.png?" + Date.now(); }
+  function refreshFaces() { for (const picture of $("faces").querySelectorAll("img")) picture.src = "/page/face.png?name=" + encodeURIComponent(picture.alt) + "&" + Date.now(); }
+
+  function showOutside() { $("outside").hidden = false; $("inside").hidden = true; state = null; }
 
   function show(next) {
     state = next;
     speak(state.lang, state.title);
-    $("door").hidden = true;
+    $("outside").hidden = true;
     $("inside").hidden = false;
     $("status").textContent = state.connected ? t.on : t.off;
-    $("placeNow").textContent = state.place;
-    if (document.activeElement !== $("label")) $("label").value = state.countdown_label;
-    if (document.activeElement !== $("date")) $("date").value = state.countdown_date;
+
+    // the letters, oldest first: the first is the one on the display
+    const letters = state.letters || [];
+    $("noPost").hidden = letters.length > 0;
+    $("readAll").hidden = letters.length < 2;
+    $("letters").replaceChildren(...letters.map((letter) => {
+      const card = document.createElement("div");
+      card.className = "letter";
+      const text = document.createElement("p");
+      text.className = "words";
+      text.textContent = letter.text;
+      const who = document.createElement("div");
+      who.className = "who";
+      const from = document.createElement("span");
+      const when = new Date(letter.at).toLocaleString(lang, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+      from.textContent = (letter.from || t.unsigned) + " · " + when;
+      const read = document.createElement("button");
+      read.textContent = t.read;
+      read.onclick = async () => { const r = await call("/page/read", { id: letter.id }); if (r.ok) { show(r.answer); refreshGlass(); } };
+      who.append(from, read);
+      card.append(text, who);
+      return card;
+    }));
+
     const faces = $("faces");
     if (faces.childElementCount !== state.faces.length) {
       faces.replaceChildren(...state.faces.map((name) => {
@@ -155,29 +216,46 @@
       }));
     }
     for (const button of faces.children) button.setAttribute("aria-pressed", String(button.dataset.face === state.face));
+
+    // the colour of the seconds
+    const setMarks = async (colour) => { const r = await call("/page/marks", { colour }); if (r.ok) { show(r.answer); refreshGlass(); refreshFaces(); } };
+    const own = document.createElement("button");
+    own.className = "own";
+    own.textContent = t.own;
+    own.setAttribute("aria-pressed", String(!state.marks));
+    own.onclick = () => setMarks("");
+    const picker = document.createElement("input");
+    picker.type = "color";
+    picker.value = state.marks || "#e2b33c";
+    picker.onchange = () => setMarks(picker.value);
+    $("swatches").replaceChildren(own, ...COLOURS.map((colour) => {
+      const button = document.createElement("button");
+      button.style.background = colour;
+      button.title = colour;
+      button.setAttribute("aria-pressed", String(state.marks === colour));
+      button.onclick = () => setMarks(colour);
+      return button;
+    }), picker);
+
+    $("placeSection").hidden = !state.faces.includes("sky");
+    $("placeNow").textContent = state.place;
+    if (document.activeElement !== $("label")) $("label").value = state.countdown_label;
+    if (document.activeElement !== $("date")) $("date").value = state.countdown_date;
   }
 
   async function load() {
-    const r = await call("/page/state");
-    if (r.ok) { show(r.answer); refreshGlass(); return; }
-    speak(r.answer.lang, r.answer.title);
-    $("door").hidden = false;
-    $("inside").hidden = true;
+    const hello = await call("/page/hello");
+    speak(hello.answer.lang, hello.answer.title);
+    if (hello.answer.inside) {
+      const r = await call("/page/state");
+      if (r.ok) { show(r.answer); refreshGlass(); return; }
+    }
+    showOutside();
   }
 
-  $("enter").onclick = async () => {
-    const problem = $("doorProblem");
-    problem.hidden = true;
-    const r = await call("/page/login", { code: $("code").value });
-    if (r.ok) { show(r.answer); refreshGlass(); return; }
-    problem.textContent = r.status === 429 ? t.closed : t.wrong;
-    problem.hidden = false;
-  };
-  $("code").onkeydown = (event) => { if (event.key === "Enter") $("enter").click(); };
-
+  // everyone: a letter
   $("text").oninput = () => { $("count").textContent = $("text").value.length + "/140"; };
   try { $("from").value = localStorage.getItem("from") || ""; } catch {}
-
   $("send").onclick = async () => {
     const problem = $("letterProblem");
     problem.hidden = true; $("sent").hidden = true;
@@ -185,14 +263,28 @@
     if (!text) { problem.textContent = t.empty; problem.hidden = false; return; }
     $("send").disabled = true;
     try { localStorage.setItem("from", $("from").value); } catch {}
-    const r = await call("/page/letter", { text, from: $("from").value, minutes: Number($("minutes").value) }).catch(() => ({ ok: false }));
+    const r = await call("/page/letter", { text, from: $("from").value, website: $("website").value }).catch(() => ({ ok: false, answer: {} }));
     $("send").disabled = false;
-    if (!r.ok) { problem.textContent = t.failed; problem.hidden = false; return; }
+    if (!r.ok) { problem.textContent = t[r.answer.error] || t.failed; problem.hidden = false; return; }
     $("text").value = ""; $("count").textContent = "0/140";
     $("sent").textContent = t.sent; $("sent").hidden = false;
-    show(r.answer); refreshGlass();
   };
 
+  // the door
+  $("toDoor").onclick = () => { $("door").hidden = !$("door").hidden; if (!$("door").hidden) $("code").focus(); };
+  $("enter").onclick = async () => {
+    const problem = $("doorProblem");
+    problem.hidden = true;
+    const r = await call("/page/login", { code: $("code").value });
+    if (r.ok) { $("code").value = ""; $("door").hidden = true; show(r.answer); refreshGlass(); return; }
+    problem.textContent = r.status === 429 ? t.closed : t.wrong;
+    problem.hidden = false;
+  };
+  $("code").onkeydown = (event) => { if (event.key === "Enter") $("enter").click(); };
+  $("leave").onclick = async () => { await call("/page/logout", {}); showOutside(); };
+
+  // inside
+  $("readAll").onclick = async () => { const r = await call("/page/read", {}); if (r.ok) { show(r.answer); refreshGlass(); } };
   $("placeSearch").onclick = async () => {
     const list = $("places");
     const r = await call("/page/places?q=" + encodeURIComponent($("placeQuery").value.trim()));
@@ -211,12 +303,14 @@
     }));
   };
   $("placeQuery").onkeydown = (event) => { if (event.key === "Enter") $("placeSearch").click(); };
-
   $("saveCountdown").onclick = async () => { const r = await call("/page/countdown", { label: $("label").value, date: $("date").value }); if (r.ok) { show(r.answer); refreshGlass(); } };
   $("noCountdown").onclick = async () => { const r = await call("/page/countdown", { label: "", date: "" }); if (r.ok) { $("label").value = ""; $("date").value = ""; show(r.answer); refreshGlass(); } };
-  $("clear").onclick = async () => { const r = await call("/page/clear", {}); if (r.ok) { show(r.answer); refreshGlass(); } };
 
-  setInterval(() => { if (state && !document.hidden) { refreshGlass(); call("/page/state").then((r) => { if (r.ok) show(r.answer); }); } }, 5000);
+  setInterval(() => {
+    if (!state || document.hidden || document.activeElement === document.querySelector("#swatches input")) return;
+    refreshGlass();
+    call("/page/state").then((r) => { if (r.ok) show(r.answer); });
+  }, 6000);
   load();
 })();
 </script>

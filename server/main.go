@@ -276,10 +276,15 @@ func main() {
 		}
 	}
 	badges = OpenBadges(os.Getenv("PORTHOLE_DATA"))
+	inbox, err := OpenInbox(os.Getenv("PORTHOLE_DATA"))
+	if err != nil {
+		log.Fatalf("PORTHOLE_DATA: %v", err)
+	}
 	weather := NewWeather()
 	screen.SkyNow = weather.Sky
-	page := &Page{Code: os.Getenv("PORTHOLE_PAGE_CODE"), Title: title, Lang: lang, Secret: token, Store: store, Screen: screen, Zone: zone, Weather: weather, Faces: offered}
+	page := &Page{Code: os.Getenv("PORTHOLE_PAGE_CODE"), Title: title, Lang: lang, Secret: token, Store: store, Screen: screen, Zone: zone, Weather: weather, Faces: offered, Inbox: inbox}
 	page.Apply()
+	page.ShowPost()
 	// Only a face that shows the sky needs the weather.
 	go weather.Keep(func() Place {
 		for store.Get().Face != "sky" {

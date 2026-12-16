@@ -32,8 +32,10 @@ type Card struct {
 	SVG string `json:"svg,omitempty"`
 	// timer
 	Seconds float64 `json:"seconds,omitempty"`
-	// letter: a message from someone
+	// letter: a message from someone, and how many more are waiting
 	From string `json:"from,omitempty"`
+	More int    `json:"more,omitempty"`
+	Lang string `json:"lang,omitempty"`
 	// animation
 	Frames []string `json:"frames,omitempty"`
 	FPS    float64  `json:"fps,omitempty"`
@@ -325,7 +327,7 @@ func letterCard(c Card) string {
 		`<path d="M113 40 l5 5 l9 -10" fill="none" stroke="#f1d9d9" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>`
 	from := strings.TrimSpace(c.From)
 	room := 118.0
-	if from != "" {
+	if from != "" || c.More > 0 {
 		room = 100
 	}
 	// The largest size at which the words fit.
@@ -345,9 +347,22 @@ func letterCard(c Card) string {
 			break
 		}
 	}
+	under := 200.0
+	if c.More > 0 {
+		// More letters are waiting: say so, at the very bottom.
+		waiting := fmt.Sprintf("+ %d more", c.More)
+		if c.Lang == "de" {
+			waiting = fmt.Sprintf("+ %d weitere", c.More)
+			if c.More == 1 {
+				waiting = "+ 1 weiterer"
+			}
+		}
+		inner += fmt.Sprintf(`<text x="120" y="214" text-anchor="middle" font-size="12" font-weight="700" fill="#8f1d1d">%s</text>`, waiting)
+		under = 196
+	}
 	if from != "" {
 		name := wrap(from, 130, 15, false, 1)
-		inner += fmt.Sprintf(`<text x="120" y="200" text-anchor="middle" font-size="15" font-style="italic" fill="%s">— %s</text>`, faint, escapeXML(strings.Join(name, "")))
+		inner += fmt.Sprintf(`<text x="120" y="%g" text-anchor="middle" font-size="15" font-style="italic" fill="%s">— %s</text>`, under, faint, escapeXML(strings.Join(name, "")))
 	}
 	return faceOn(paper, inner)
 }

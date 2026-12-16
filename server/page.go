@@ -1,8 +1,9 @@
 package main
 
-// A small page for people: send a letter to the display, choose its clock
-// face, set a countdown. Behind a short code, for those who are given the
-// address; Claude and scripts use /mcp and /api instead.
+// A small page for people. Anyone who has the address may send a letter to
+// the display. Whoever the display belongs to has a code, and with it reads
+// the letters away, chooses the clock face and sets a countdown. Claude and
+// scripts use /mcp and /api instead.
 
 import (
 	"crypto/hmac"
@@ -40,6 +41,8 @@ type Page struct {
 	Weather *Weather
 	// The faces offered on the page.
 	Faces []string
+	// The letters waiting on the display.
+	Inbox *Inbox
 
 	mu          sync.Mutex
 	wrong       int
@@ -49,7 +52,7 @@ type Page struct {
 // Apply makes the clock look as the settings say.
 func (p *Page) Apply() {
 	settings := p.Store.Get()
-	p.Screen.SetClock(settings.Face, p.Lang, func(now time.Time) string {
+	p.Screen.SetClock(settings.Face, p.Lang, settings.Marks, func(now time.Time) string {
 		return countdownNote(p.Store.Get(), p.Lang, now.In(p.Zone))
 	})
 }
@@ -65,7 +68,33 @@ func (p *Page) allowed(r *http.Request) bool {
 	return err == nil && same(cookie.Value, p.pass())
 }
 
-// ServeHTTP answers "/" and everything under "/page/".
+// ShowPost puts the oldest waiting letter on the display, or the clock back
+// if none waits (and a letter is what is showing).
+func (p *Page) ShowPost() {
+	letters := p.Inbox.Letters()
+	if len(letters) == 0 {
+		if p.Screen.Describe().Showing == "letter" {
+			p.Screen.Clear()
+		}
+		return
+	}
+	first := letters[0]
+	_ = p.Screen.Show(Card{Kind: "letter", Text: first.Text, From: first.From, More: len(letters) - 1, Lang: p.Lang})
+}
+
+// sender tells one sender of letters from another: their address, as the
+// gateway in front of the server reports it.
+func sender(r *http.Request) string {
+	if forwarded := r.Header.Get("X-Forwarded-For"); forwarded != "" {
+		first, _, _ := strings.Cut(forwarded, ",")
+		return strings.TrimSpace(first)
+	}
+	host, _, _ := strings.Cut(r.RemoteAddr, ":")
+	return host
+}
+
+// ServeHTTP answers "/" and everything under "/page/". Anyone may open the
+// page and send a letter; everything else is for whoever has the code.
 func (p *Page) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	route := r.Method + " " + r.URL.Path
 	if route == "GET /" {
@@ -100,7 +129,32 @@ func (p *Page) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return value
 	}
 
-	if route == "POST /page/login" {
+	// What anyone may do.
+	switch route {
+	case "GET /page/hello":
+		writeJSON(w, http.StatusOK, map[string]any{"title": p.Title, "lang": p.Lang, "inside": p.allowed(r)})
+		return
+	case "POST /page/letter":
+		// A field no person fills in: whatever does is not a person.
+		if text("website", 10) != "" {
+			writeJSON(w, http.StatusOK, map[string]any{"sent": true})
+			return
+		}
+		switch err := p.Inbox.Add(text("from", 24), text("text", 140), sender(r), time.Now()); err {
+		case nil:
+			p.ShowPost()
+			writeJSON(w, http.StatusOK, map[string]any{"sent": true})
+		case errNoWords:
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "empty"})
+		case errBoxFull:
+			writeJSON(w, http.StatusInsufficientStorage, map[string]string{"error": "full"})
+		case errTooMany:
+			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "slow"})
+		default:
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not keep it"})
+		}
+		return
+	case "POST /page/login":
 		p.mu.Lock()
 		closed := time.Now().Before(p.closedUntil)
 		right := !closed && same(text("code", 64), p.Code)
@@ -125,13 +179,18 @@ func (p *Page) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+
+	// And what only the code allows.
 	if !p.allowed(r) {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "code needed", "title": p.Title, "lang": p.Lang})
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "code needed"})
 		return
 	}
-
 	switch route {
 	case "GET /page/state":
+	case "POST /page/logout":
+		http.SetCookie(w, &http.Cookie{Name: pageCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
+		writeJSON(w, http.StatusOK, map[string]any{"inside": false})
+		return
 	case "GET /page/screen.png":
 		w.Header().Set("Content-Type", "image/png")
 		w.Header().Set("Cache-Control", "no-store")
@@ -152,7 +211,7 @@ func (p *Page) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			svg = skyPictures(now, sky, p.Lang, "")[0]
 		} else {
-			svg = faces[name](now, now.Second(), p.Lang, "")
+			svg = faces[name](now, now.Second(), p.Lang, "", p.Store.Get().Marks)
 		}
 		frame, err := drawFrame(svg)
 		if err != nil {
@@ -163,18 +222,13 @@ func (p *Page) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "private, max-age=30")
 		_, _ = w.Write(frame.PNG())
 		return
-	case "POST /page/letter":
-		minutes, _ := body["minutes"].(float64)
-		if minutes < 1 || minutes > 720 {
-			minutes = 30
-		}
-		card := Card{Kind: "letter", Text: text("text", 140), From: text("from", 24), TTL: minutes * 60}
-		if err := p.Screen.Show(card); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+	case "POST /page/read":
+		// One letter, or with no id all of them.
+		if err := p.Inbox.Read(text("id", 32)); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not keep it"})
 			return
 		}
-	case "POST /page/clear":
-		p.Screen.Clear()
+		p.ShowPost()
 	case "POST /page/face":
 		name := text("face", 32)
 		if !p.offers(name) {
@@ -182,6 +236,22 @@ func (p *Page) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if _, err := p.Store.Change(func(s *Settings) error { s.Face = name; return nil }); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not keep it"})
+			return
+		}
+		p.Apply()
+	case "POST /page/marks":
+		// "#rrggbb", or nothing for each face's own colour.
+		colour := text("colour", 7)
+		if colour != "" && colourOf(colour, "") != colour {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "not a colour"})
+			return
+		}
+		if colour != "" && colour[0] != '#' {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "not a colour"})
+			return
+		}
+		if _, err := p.Store.Change(func(s *Settings) error { s.Marks = colour; return nil }); err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not keep it"})
 			return
 		}
@@ -246,7 +316,7 @@ func (p *Page) state() map[string]any {
 		"title": p.Title, "lang": p.Lang,
 		"face": settings.Face, "faces": p.Faces,
 		"countdown_label": settings.CountdownLabel, "countdown_date": settings.CountdownDate,
-		"place":   settings.Place.Name,
+		"place": settings.Place.Name, "marks": settings.Marks, "letters": p.Inbox.Letters(), "inside": true,
 		"showing": described.Showing, "connected": described.Connected > 0,
 	}
 }

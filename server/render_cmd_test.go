@@ -43,7 +43,7 @@ func TestCardSheet(t *testing.T) {
 		t.Skip("no file named")
 	}
 	now := time.Date(2026, 11, 29, 14, 0, 0, 0, time.UTC)
-	svgs := []string{helmFace(now, 34, "", "")}
+	svgs := []string{helmFace(now, 34, "", "", "")}
 	for _, card := range []Card{
 		{Kind: "status", State: "working", Title: "Running tests", Detail: "42 of 310 done", step: 1},
 		{Kind: "status", State: "waiting", Title: "Your turn", Detail: "Permission needed to push to main"},
@@ -111,7 +111,7 @@ func TestFaceSheet(t *testing.T) {
 		if name == "sky" {
 			svg = skyPictures(now, Sky{Known: true, Code: 1, Temperature: 3, Clouds: 0.2, Sunrise: now.Add(-13 * time.Hour), Sunset: now.Add(-4 * time.Hour)}, "de", note)[0]
 		} else {
-			svg = faces[name](now, 38, "de", note)
+			svg = faces[name](now, 38, "de", note, "")
 		}
 		picture, err := RenderSVG(svg)
 		if err != nil {
@@ -209,7 +209,7 @@ func TestBadgeSheet(t *testing.T) {
 		if err := badges.Set(name, data); err != nil {
 			t.Fatal(err)
 		}
-		picture, err := RenderSVG(faces[name](now, 38, "de", ""))
+		picture, err := RenderSVG(faces[name](now, 38, "de", "", ""))
 		if err != nil {
 			t.Fatal(err)
 		}

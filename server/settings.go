@@ -21,6 +21,9 @@ type Settings struct {
 	// ("2026-12-24"); no day, no countdown.
 	CountdownLabel string `json:"countdown_label"`
 	CountdownDate  string `json:"countdown_date"`
+	// A colour for the marks that count the seconds ("#rrggbb"); "": each
+	// face's own.
+	Marks string `json:"marks"`
 	// Whose sky the enchanted ceiling shows.
 	Place Place `json:"place"`
 }

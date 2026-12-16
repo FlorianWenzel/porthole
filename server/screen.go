@@ -111,6 +111,9 @@ type Screen struct {
 	Note func(now time.Time) string
 	// The weather, for the face that shows it.
 	SkyNow func() Sky
+	// A colour of one's own for the marks that count the seconds; "": the
+	// face's.
+	Marks string
 
 	motions uint64
 	onceKey string
@@ -274,10 +277,10 @@ func (s *Screen) Refresh() {
 
 // SetClock changes how the clock looks; it shows at once if the clock is
 // what is showing.
-func (s *Screen) SetClock(face, lang string, note func(now time.Time) string) {
+func (s *Screen) SetClock(face, lang, marks string, note func(now time.Time) string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.Face, s.Lang, s.Note = face, lang, note
+	s.Face, s.Lang, s.Marks, s.Note = face, lang, marks, note
 	if s.card == nil {
 		s.clock()
 	}
@@ -338,7 +341,7 @@ func (s *Screen) clock() {
 		face = helmFace
 	}
 
-	none, all := mustDraw(face(start, -1, s.Lang, note)).picture, mustDraw(face(start, 59, s.Lang, note)).picture
+	none, all := mustDraw(face(start, -1, s.Lang, note, s.Marks)).picture, mustDraw(face(start, 59, s.Lang, note, s.Marks)).picture
 	var seconds [60]*Frame
 	picture := none
 	for i := range seconds {

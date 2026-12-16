@@ -13,8 +13,9 @@ import (
 )
 
 // A Face draws the clock: the time, the marks up to `lit` lit, and
-// optionally a short note under the date (a countdown, say).
-type Face func(now time.Time, lit int, lang, note string) string
+// optionally a short note under the date (a countdown, say). `marks` is a
+// colour for the marks that count the seconds, or "" for the face's own.
+type Face func(now time.Time, lit int, lang, note, marks string) string
 
 var faces = map[string]Face{
 	"helm":      helmFace,
@@ -94,18 +95,26 @@ func noteLine(y float64, fill, text string) string {
 	return line(y, size, fill, text, false, true)
 }
 
+// or gives a colour of one's own choosing, or else the face's.
+func or(chosen, own string) string {
+	if chosen != "" {
+		return chosen
+	}
+	return own
+}
+
 func faceOn(colour, inner string) string {
 	return fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="0 0 240 240"><rect width="240" height="240" fill="%s"/>%s</svg>`, colour, inner)
 }
 
 // helmFace is the original: hours over minutes, a small helm at the side.
-func helmFace(now time.Time, lit int, lang, note string) string {
+func helmFace(now time.Time, lit int, lang, note, marks string) string {
 	const blue = "#326ce5"
 	date := strings.ToLower(now.Format("Mon 2"))
 	if lang == "de" {
 		date = strings.ToLower(weekdaysDE[now.Weekday()][:2]) + fmt.Sprintf(" %d", now.Day())
 	}
-	return page(dots(lit, blue, "#1e293b") +
+	return page(dots(lit, or(marks, blue), "#1e293b") +
 		helmWheel(196, 118, 17, float64(now.Minute())*math.Pi/30, blue) +
 		fmt.Sprintf(`<text x="104" y="112" text-anchor="middle" font-size="88" font-weight="700" fill="%s">%s</text>`, textColour, now.Format("15")) +
 		fmt.Sprintf(`<text x="104" y="188" text-anchor="middle" font-size="88" font-weight="700" fill="%s">%s</text>`, blue, now.Format("04")) +
@@ -134,7 +143,7 @@ func wingedBall(cx, cy, r float64, gold, pale string) string {
 // gold, engraved with rings and curls like the ball itself, the time cut
 // into it. The seconds are sixty small studs round the rim that catch the
 // light one by one.
-func snitchFace(now time.Time, lit int, lang, note string) string {
+func snitchFace(now time.Time, lit int, lang, note, marks string) string {
 	const deep, shine = "#5a3d08", "#fff3c0"
 	// Cut into the metal: a dark line with a bright edge below it.
 	engraved := func(shape string, width float64) string {
@@ -156,7 +165,7 @@ func snitchFace(now time.Time, lit int, lang, note string) string {
 	for i := 0; i < 60; i++ {
 		x, y := podAt(i)
 		if i <= lit {
-			fmt.Fprintf(&studs, `<circle cx="%.1f" cy="%.1f" r="3.2" fill="%s"/>`, x, y, shine)
+			fmt.Fprintf(&studs, `<circle cx="%.1f" cy="%.1f" r="3.2" fill="%s"/>`, x, y, or(marks, shine))
 		} else {
 			fmt.Fprintf(&studs, `<circle cx="%.1f" cy="%.1f" r="2.1" fill="%s" opacity="0.75"/>`, x, y, deep)
 		}
@@ -187,9 +196,9 @@ func snitchFace(now time.Time, lit int, lang, note string) string {
 }
 
 // goldFace: gold on black, a winged ball above the time.
-func goldFace(now time.Time, lit int, lang, note string) string {
+func goldFace(now time.Time, lit int, lang, note, marks string) string {
 	const gold, pale, dim = "#e2b33c", "#f3dc9a", "#8f7a45"
-	inner := dots(lit, gold, "#2a2415") +
+	inner := dots(lit, or(marks, gold), "#2a2415") +
 		wingedBall(120, 52, 9, gold, pale) +
 		line(134, 64, pale, now.Format("15:04"), true, false) +
 		line(162, 16, dim, weekday(now, lang)+", "+dayAndMonth(now, lang), false, false) +
@@ -198,14 +207,14 @@ func goldFace(now time.Time, lit int, lang, note string) string {
 }
 
 // parchmentFace: ink on old paper; the seconds are footprints walking round.
-func parchmentFace(now time.Time, lit int, lang, note string) string {
+func parchmentFace(now time.Time, lit int, lang, note, marks string) string {
 	const ink, faint = "#4a2f16", "#d2bd8f"
 	var steps strings.Builder
 	for i := 0; i < 60; i++ {
 		x, y := podAt(i)
 		colour := faint
 		if i <= lit {
-			colour = ink
+			colour = or(marks, ink)
 		}
 		// a footprint: sole and heel, pointing the way the walk goes, and
 		// left and right foot in turn
@@ -233,7 +242,7 @@ func parchmentFace(now time.Time, lit int, lang, note string) string {
 // If the face has been given a badge (see badges.go), that takes the place
 // of the scarf.
 func colourFace(name, main, accent, text string) Face {
-	return func(now time.Time, lit int, lang, note string) string {
+	return func(now time.Time, lit int, lang, note, marks string) string {
 		// the scarf: a band of stripes across the top of the face
 		var scarf strings.Builder
 		if badge := badges.For(name); badge != "" {
@@ -245,7 +254,8 @@ func colourFace(name, main, accent, text string) Face {
 			if name == "amber" { // its own colours are dark on bright
 				deep, glow, time = "#14110a", main, "#f6e7c1"
 			}
-			return faceOn(deep, `<g opacity="0.3">`+dots(-1, glow, glow)+`</g>`+litDots(lit, glow)+
+			seconds := or(marks, glow)
+			return faceOn(deep, `<g opacity="0.3">`+dots(-1, seconds, seconds)+`</g>`+litDots(lit, seconds)+
 				fmt.Sprintf(`<image x="70" y="16" width="100" height="100" href="%s"/>`, badge)+
 				line(165, 54, time, now.Format("15:04"), true, false)+
 				line(187, 14, glow, weekday(now, lang)+", "+dayAndMonth(now, lang), false, false)+
@@ -258,7 +268,8 @@ func colourFace(name, main, accent, text string) Face {
 			}
 		}
 		// the unlit marks: the accent, mostly faded into the main colour
-		inner := `<g opacity="0.28">` + dots(-1, accent, accent) + `</g>` + litDots(lit, accent) +
+		seconds := or(marks, accent)
+		inner := `<g opacity="0.28">` + dots(-1, seconds, seconds) + `</g>` + litDots(lit, seconds) +
 			scarf.String() +
 			line(158, 62, text, now.Format("15:04"), true, false) +
 			line(182, 15, accent, weekday(now, lang)+", "+dayAndMonth(now, lang), false, false) +

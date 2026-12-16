@@ -829,11 +829,16 @@ func TestThePageForPeople(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	page := &Page{Code: "4711", Title: "Kerstins Schnatz", Lang: "de", Secret: "secret-token-12345", Store: store, Screen: screen, Zone: zone, Faces: []string{"sky", "gold", "parchment"}}
+	inbox, err := OpenInbox(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := &Page{Code: "4711", Title: "Kerstins Schnatz", Lang: "de", Secret: "secret-token-12345", Store: store, Screen: screen, Zone: zone,
+		Faces: []string{"sky", "gold", "parchment"}, Inbox: inbox}
 	page.Apply()
 	web := httptest.NewServer(&server{screen: screen, token: "secret-token-12345", deviceKey: "device-key-123456", page: page, logf: func(string, ...any) {}})
 	defer web.Close()
-	cookie := ""
+	cookie, from := "", "203.0.113.7"
 	call := func(method, path, body string) (int, string) {
 		t.Helper()
 		request, _ := http.NewRequest(method, web.URL+path, strings.NewReader(body))
@@ -843,6 +848,7 @@ func TestThePageForPeople(t *testing.T) {
 		if cookie != "" {
 			request.Header.Set("Cookie", cookie)
 		}
+		request.Header.Set("X-Forwarded-For", from)
 		response, err := http.DefaultClient.Do(request)
 		if err != nil {
 			t.Fatal(err)
@@ -857,14 +863,49 @@ func TestThePageForPeople(t *testing.T) {
 	if code, body := call("GET", "/", ""); code != 200 || !strings.Contains(body, "<title>") {
 		t.Errorf("the page itself got %d", code)
 	}
-	// Nothing without the code, and the code is not to be guessed for long.
+	if code, body := call("GET", "/page/hello", ""); code != 200 || !strings.Contains(body, `"inside":false`) || !strings.Contains(body, "Kerstins Schnatz") {
+		t.Errorf("hello got %d %s", code, body)
+	}
+
+	// Anyone may send a letter. They queue up, the oldest showing, and
+	// stay until they are read.
+	if code, _ := call("POST", "/page/letter", `{"text":"   "}`); code != 400 {
+		t.Errorf("an empty letter got %d", code)
+	}
+	if code, _ := call("POST", "/page/letter", `{"text":"Buy now!","website":"http://spam"}`); code != 200 || len(inbox.Letters()) != 0 {
+		t.Errorf("a letter from a machine got %d and was kept: %v", code, inbox.Letters())
+	}
+	for _, letter := range []string{`{"text":"Frohe Weihnachten, Schwesterherz!","from":"Florian"}`, `{"text":"Wann kommst du?","from":"Mama"}`, `{"text":"Ohne Absender"}`} {
+		if code, body := call("POST", "/page/letter", letter); code != 200 {
+			t.Errorf("a letter got %d %s", code, body)
+		}
+	}
+	if described := screen.Describe(); described.Showing != "letter" || described.Card["text"] != "Frohe Weihnachten, Schwesterherz!" {
+		t.Errorf("the oldest letter is not on the display: %+v", described)
+	}
+	// One sender cannot fill the box; another still gets through.
+	for i := 0; i < lettersEach; i++ {
+		call("POST", "/page/letter", `{"text":"und noch einer"}`)
+	}
+	if code, _ := call("POST", "/page/letter", `{"text":"zu viel"}`); code != 429 {
+		t.Errorf("a letter too many got %d", code)
+	}
+	from = "203.0.113.8"
+	if code, _ := call("POST", "/page/letter", `{"text":"von woanders"}`); code != 200 {
+		t.Errorf("another sender's letter got %d", code)
+	}
+	waiting := len(inbox.Letters())
+
+	// Nothing else without the code, and the code is not to be guessed.
 	for _, path := range []string{"/page/state", "/page/screen.png", "/page/face.png?name=gold"} {
 		if code, _ := call("GET", path, ""); code != 401 {
 			t.Errorf("%s without the code got %d", path, code)
 		}
 	}
-	if code, _ := call("POST", "/page/letter", `{"text":"hallo"}`); code != 401 {
-		t.Errorf("a letter without the code got %d", code)
+	for _, post := range []string{"/page/read", "/page/face", "/page/marks", "/page/countdown"} {
+		if code, _ := call("POST", post, `{}`); code != 401 {
+			t.Errorf("%s without the code got %d", post, code)
+		}
 	}
 	for i := 0; i < wrongCodes; i++ {
 		if code, _ := call("POST", "/page/login", `{"code":"0000"}`); code != 403 {
@@ -875,33 +916,37 @@ func TestThePageForPeople(t *testing.T) {
 		t.Errorf("after too many wrong codes the right one got %d", code)
 	}
 	page.closedUntil = time.Time{}
-	if code, body := call("POST", "/page/login", `{"code":"4711"}`); code != 200 || !strings.Contains(body, `"face":"gold"`) || cookie == "" {
+	if code, body := call("POST", "/page/login", `{"code":"4711"}`); code != 200 || !strings.Contains(body, `"face":"gold"`) || !strings.Contains(body, "Wann kommst du?") || cookie == "" {
 		t.Fatalf("the right code got %d %s", code, body)
 	}
 	// A form on another site cannot post here.
-	request, _ := http.NewRequest("POST", web.URL+"/page/clear", strings.NewReader("x=1"))
+	request, _ := http.NewRequest("POST", web.URL+"/page/read", strings.NewReader("x=1"))
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	request.Header.Set("Cookie", cookie)
 	if response, _ := http.DefaultClient.Do(request); response.StatusCode != 415 {
 		t.Errorf("a form post got %d", response.StatusCode)
 	}
 
-	if code, _ := call("POST", "/page/letter", `{"text":"Frohe Weihnachten, Schwesterherz!","from":"Florian","minutes":10}`); code != 200 {
-		t.Errorf("a letter got %d", code)
+	// Reading a letter brings the next; they survive a restart; reading
+	// the last brings the clock back.
+	if kept, _ := OpenInbox(dir); len(kept.Letters()) != waiting {
+		t.Errorf("after a restart %d letters of %d", len(kept.Letters()), waiting)
 	}
-	if described := screen.Describe(); described.Showing != "letter" || described.Card["text"] != "Frohe Weihnachten, Schwesterherz!" {
-		t.Errorf("the letter is not on the display: %+v", described)
+	first := inbox.Letters()[0]
+	if code, _ := call("POST", "/page/read", `{"id":"`+first.ID+`"}`); code != 200 {
+		t.Errorf("reading a letter got %d", code)
 	}
-	if code, _ := call("POST", "/page/letter", `{"text":"   "}`); code != 400 {
-		t.Errorf("an empty letter got %d", code)
+	if described := screen.Describe(); described.Card["text"] != "Wann kommst du?" || len(inbox.Letters()) != waiting-1 {
+		t.Errorf("after reading one, the display shows %+v", described.Card)
 	}
 	if code, body := call("GET", "/page/screen.png", ""); code != 200 || !strings.HasPrefix(body, "\x89PNG") {
 		t.Errorf("the picture got %d", code)
 	}
-	if code, _ := call("POST", "/page/clear", `{}`); code != 200 || screen.Describe().Showing != "clock" {
-		t.Error("the clock did not come back")
+	if code, _ := call("POST", "/page/read", `{}`); code != 200 || len(inbox.Letters()) != 0 || screen.Describe().Showing != "clock" {
+		t.Errorf("after reading all: %d letters, showing %s", len(inbox.Letters()), screen.Describe().Showing)
 	}
-	// The face and the countdown are kept, also over a restart.
+
+	// The face, the colour of the seconds and the countdown are kept.
 	if code, _ := call("POST", "/page/face", `{"face":"helm"}`); code != 400 {
 		t.Errorf("a face that is not offered got %d", code)
 	}
@@ -911,6 +956,15 @@ func TestThePageForPeople(t *testing.T) {
 	before := screen.frame
 	if code, body := call("POST", "/page/face", `{"face":"parchment"}`); code != 200 || !strings.Contains(body, `"face":"parchment"`) || screen.frame == before {
 		t.Errorf("choosing a face got %d %s", code, body)
+	}
+	for _, bad := range []string{`{"colour":"red"}`, `{"colour":"#12"}`, `{"colour":"#gggggg"}`} {
+		if code, _ := call("POST", "/page/marks", bad); code != 400 {
+			t.Errorf("the colour %s got %d", bad, code)
+		}
+	}
+	before = screen.frame
+	if code, body := call("POST", "/page/marks", `{"colour":"#2fa36b"}`); code != 200 || !strings.Contains(body, `"marks":"#2fa36b"`) || screen.frame == before {
+		t.Errorf("choosing a colour got %d %s", code, body)
 	}
 	if code, _ := call("POST", "/page/countdown", `{"label":"Weihnachten","date":"morgen"}`); code != 400 {
 		t.Errorf("a bad date got %d", code)
@@ -925,12 +979,18 @@ func TestThePageForPeople(t *testing.T) {
 		t.Errorf("setting the place got %d %s", code, body)
 	}
 	again, err := OpenStore(dir, Settings{Face: "gold"})
-	if err != nil || again.Get() != (Settings{Face: "parchment", CountdownLabel: "Weihnachten", CountdownDate: "2026-12-24", Place: Place{Name: "Penzberg", Lat: 47.75, Lon: 11.38}}) {
+	if err != nil || again.Get() != (Settings{Face: "parchment", Marks: "#2fa36b", CountdownLabel: "Weihnachten", CountdownDate: "2026-12-24", Place: Place{Name: "Penzberg", Lat: 47.75, Lon: 11.38}}) {
 		t.Errorf("after a restart: %+v %v", again.Get(), err)
 	}
 	// Claude's and the scripts' doors are still shut to the page's cookie.
 	if code, _ := call("GET", "/api/screen", ""); code != 401 {
 		t.Errorf("the API with the page's cookie got %d", code)
+	}
+	// Leaving shuts the door again.
+	call("POST", "/page/logout", `{}`)
+	cookie = ""
+	if code, _ := call("GET", "/page/state", ""); code != 401 {
+		t.Errorf("after leaving, the state got %d", code)
 	}
 }
 
@@ -956,8 +1016,8 @@ func TestCountdownAndFaces(t *testing.T) {
 			continue // drawn as a loop; see TestTheEnchantedCeiling
 		}
 		face := faces[name]
-		none := toPixels(render(t, face(now, -1, "de", "<b>&")))
-		all := toPixels(render(t, face(now, 59, "de", "<b>&")))
+		none := toPixels(render(t, face(now, -1, "de", "<b>&", "")))
+		all := toPixels(render(t, face(now, 59, "de", "<b>&", "")))
 		changed := 0
 		for i := range none {
 			if none[i] == all[i] {
@@ -978,7 +1038,17 @@ func TestCountdownAndFaces(t *testing.T) {
 			t.Errorf("face %s: its marks hardly show (%d pixels)", name, changed)
 		}
 	}
-	if _, err := svgFor(Card{Kind: "letter", Text: "Frohe Weihnachten!", From: "<Florian>"}); err != nil {
+	for _, name := range faceNames {
+		if name == "sky" {
+			continue
+		}
+		own := toPixels(render(t, faces[name](now, 30, "de", "", "")))
+		other := toPixels(render(t, faces[name](now, 30, "de", "", "#ff00ff")))
+		if slices.Equal(own, other) {
+			t.Errorf("face %s: a colour for its marks changes nothing", name)
+		}
+	}
+	if _, err := svgFor(Card{Kind: "letter", Text: "Frohe Weihnachten!", From: "<Florian>", More: 2, Lang: "de"}); err != nil {
 		t.Error(err)
 	}
 }
@@ -1041,7 +1111,7 @@ func TestTheEnchantedCeiling(t *testing.T) {
 	display := screen.Connect(true, 96_000)
 	<-display.out
 	screen.Sent(display)
-	screen.SetClock("sky", "de", nil)
+	screen.SetClock("sky", "de", "", nil)
 	play := &player{glass: make([]uint16, Side*Side)}
 	take := func() bool {
 		select {
@@ -1079,7 +1149,7 @@ func TestBadges(t *testing.T) {
 	badges = OpenBadges(dir)
 	defer func() { badges = nil }()
 	now := time.Date(2026, 12, 16, 20, 0, 0, 0, time.UTC)
-	plain := toPixels(render(t, faces["scarlet"](now, 10, "de", "")))
+	plain := toPixels(render(t, faces["scarlet"](now, 10, "de", "", "")))
 	// A green square as a crest.
 	crest := image.NewRGBA(image.Rect(0, 0, 600, 600))
 	for i := range crest.Pix {
@@ -1093,7 +1163,7 @@ func TestBadges(t *testing.T) {
 	if badges.Set("scarlet", []byte("not a picture")) == nil || badges.Set("sky", encoded.Bytes()) == nil || badges.Set("../x", encoded.Bytes()) == nil {
 		t.Error("something that is not a badge for a face passed")
 	}
-	with := render(t, faces["scarlet"](now, 10, "de", ""))
+	with := render(t, faces["scarlet"](now, 10, "de", "", ""))
 	if !near(with.RGBAAt(120, 60), 0, 255, 0) {
 		t.Errorf("the badge is not on the face: %v", with.RGBAAt(120, 60))
 	}
@@ -1107,7 +1177,7 @@ func TestBadges(t *testing.T) {
 	if err := badges.Set("scarlet", nil); err != nil || badges.For("scarlet") != "" || OpenBadges(dir).For("scarlet") != "" {
 		t.Error("the badge did not go away")
 	}
-	if !slices.Equal(plain, toPixels(render(t, faces["scarlet"](now, 10, "de", "")))) {
+	if !slices.Equal(plain, toPixels(render(t, faces["scarlet"](now, 10, "de", "", "")))) {
 		t.Error("without its badge the face is not as it was")
 	}
 }

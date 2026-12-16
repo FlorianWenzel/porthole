@@ -128,14 +128,23 @@ well under the display's 96 kB, and a test checks every kind of weather.
 
 ### The page for people
 
-With `PORTHOLE_PAGE_CODE` set, `/` is a small page behind that code, for
-someone who has a display but no Claude: write a letter that shows on it,
-choose the clock face, set a countdown, see what the display shows. Its
-requests are under `/page/`, allowed by a cookie that the code buys; the
-bearer token's doors (`/mcp`, `/api`) stay shut to it. Eight wrong codes
-close the door for a quarter of an hour. `PORTHOLE_LANG=de` makes the page
-and the dates German, `PORTHOLE_TITLE` names it, and `PORTHOLE_DATA` is the
-folder its settings are kept in (without it they last until a restart).
+With `PORTHOLE_PAGE_CODE` set, `/` is a small page for a display whose
+owner has no Claude.
+
+- **Anyone** who has the address can write a letter. Letters queue up in a
+  box (`inbox.go`), the oldest shows on the display, and each stays until it
+  is marked read. The box holds 30; one sender may send 5 an hour and
+  everyone together 60, and a field no person fills in keeps out the
+  simplest machines.
+- **Whoever has the code** reads the letters away, chooses the clock face
+  and the colour of its seconds, and sets a countdown. Eight wrong codes
+  close the door for a quarter of an hour.
+
+The page's requests are under `/page/`; the bearer token's doors (`/mcp`,
+`/api`) stay shut to its cookie. `PORTHOLE_LANG=de` makes the page and the
+dates German, `PORTHOLE_TITLE` names it, `PORTHOLE_FACES` says which faces
+it offers, and `PORTHOLE_DATA` is the folder its settings and letters are
+kept in (without it they last until a restart).
 
 ### The wire format
 
