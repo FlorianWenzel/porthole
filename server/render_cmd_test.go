@@ -185,3 +185,48 @@ func TestSkySheet(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Writes the four faces in strong colours with the badges found in the
+// folder named in PORTHOLE_BADGES (scarlet.png and so on) to
+// PORTHOLE_BADGE_SHEET. Skipped otherwise.
+func TestBadgeSheet(t *testing.T) {
+	from, out := os.Getenv("PORTHOLE_BADGES"), os.Getenv("PORTHOLE_BADGE_SHEET")
+	if from == "" || out == "" {
+		t.Skip("no folder named")
+	}
+	badges = OpenBadges("")
+	defer func() { badges = nil }()
+	now := time.Date(2026, 12, 16, 20, 47, 38, 0, time.UTC)
+	names := []string{"scarlet", "emerald", "sapphire", "amber"}
+	const cell = 250
+	sheet := image.NewRGBA(image.Rect(0, 0, len(names)*cell+5, cell+5))
+	draw.Draw(sheet, sheet.Bounds(), image.NewUniform(color.RGBA{0x44, 0x44, 0x44, 255}), image.Point{}, draw.Src)
+	for i, name := range names {
+		data, err := os.ReadFile(from + "/" + name + ".png")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := badges.Set(name, data); err != nil {
+			t.Fatal(err)
+		}
+		picture, err := RenderSVG(faces[name](now, 38, "de", ""))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for y := 0; y < Side; y++ {
+			for x := 0; x < Side; x++ {
+				if inside[y*Side+x] {
+					sheet.Set(i*cell+5+x, 5+y, picture.At(x, y))
+				}
+			}
+		}
+	}
+	file, err := os.Create(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	if err := png.Encode(file, sheet); err != nil {
+		t.Fatal(err)
+	}
+}

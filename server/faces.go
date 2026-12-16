@@ -237,7 +237,19 @@ func colourFace(name, main, accent, text string) Face {
 		// the scarf: a band of stripes across the top of the face
 		var scarf strings.Builder
 		if badge := badges.For(name); badge != "" {
-			fmt.Fprintf(&scarf, `<image x="78" y="20" width="84" height="84" href="%s"/>`, badge)
+			// With a badge the face steps back: dark, with only a breath
+			// of its colour, so that the badge is what one sees.
+			dark, _ := parseColor(main)
+			deep := fmt.Sprintf("#%02x%02x%02x", 8+int(dark.R)/9, 8+int(dark.G)/9, 10+int(dark.B)/9)
+			glow, time := accent, text
+			if name == "amber" { // its own colours are dark on bright
+				deep, glow, time = "#14110a", main, "#f6e7c1"
+			}
+			return faceOn(deep, `<g opacity="0.3">`+dots(-1, glow, glow)+`</g>`+litDots(lit, glow)+
+				fmt.Sprintf(`<image x="70" y="16" width="100" height="100" href="%s"/>`, badge)+
+				line(165, 54, time, now.Format("15:04"), true, false)+
+				line(187, 14, glow, weekday(now, lang)+", "+dayAndMonth(now, lang), false, false)+
+				noteLine(204, time, note))
 		} else {
 			for i := 0; i < 5; i++ {
 				if i%2 == 0 {
