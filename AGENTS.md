@@ -101,6 +101,20 @@ minute and nothing else. The faces are in `faces.go`. Whatever a face lights up 
 must stay within 5 pixels of `podAt`'s sixty points, because that is how a
 minute is pieced together; a test checks it.
 
+### Badges
+
+A face in one strong colour can carry a picture of your own in place of its
+scarf: a crest, a monogram. Pictures are not part of this repository or of
+the image; hand one to the running server and it keeps it with its settings:
+
+```sh
+curl -X PUT https://porthole.example.com/api/badge/scarlet \
+  -H "Authorization: Bearer <token>" --data-binary @crest.png
+```
+
+PNG (transparency is kept) or JPEG; `DELETE` takes it away again.
+`PORTHOLE_FACES` limits which faces the page offers.
+
 ### The enchanted ceiling
 
 The face called `sky` shows the sky over the place set on the page as it is

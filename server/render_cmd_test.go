@@ -104,10 +104,16 @@ func TestFaceSheet(t *testing.T) {
 	draw.Draw(sheet, sheet.Bounds(), image.NewUniform(color.RGBA{0x44, 0x44, 0x44, 255}), image.Point{}, draw.Src)
 	for i, name := range faceNames {
 		note := ""
-		if i < 3 {
-			note = "noch 8 Tage bis Weihnachten"
+		if i == 2 {
+			note = "noch 12 Tage bis Geburtstag"
 		}
-		picture, err := RenderSVG(faces[name](now, 38, "de", note))
+		svg := ""
+		if name == "sky" {
+			svg = skyPictures(now, Sky{Known: true, Code: 1, Temperature: 3, Clouds: 0.2, Sunrise: now.Add(-13 * time.Hour), Sunset: now.Add(-4 * time.Hour)}, "de", note)[0]
+		} else {
+			svg = faces[name](now, 38, "de", note)
+		}
+		picture, err := RenderSVG(svg)
 		if err != nil {
 			t.Fatal(err)
 		}

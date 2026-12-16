@@ -829,7 +829,7 @@ func TestThePageForPeople(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	page := &Page{Code: "4711", Title: "Kerstins Schnatz", Lang: "de", Secret: "secret-token-12345", Store: store, Screen: screen, Zone: zone}
+	page := &Page{Code: "4711", Title: "Kerstins Schnatz", Lang: "de", Secret: "secret-token-12345", Store: store, Screen: screen, Zone: zone, Faces: []string{"sky", "gold", "parchment"}}
 	page.Apply()
 	web := httptest.NewServer(&server{screen: screen, token: "secret-token-12345", deviceKey: "device-key-123456", page: page, logf: func(string, ...any) {}})
 	defer web.Close()
@@ -902,6 +902,9 @@ func TestThePageForPeople(t *testing.T) {
 		t.Error("the clock did not come back")
 	}
 	// The face and the countdown are kept, also over a restart.
+	if code, _ := call("POST", "/page/face", `{"face":"helm"}`); code != 400 {
+		t.Errorf("a face that is not offered got %d", code)
+	}
 	if code, _ := call("POST", "/page/face", `{"face":"nonsense"}`); code != 400 {
 		t.Errorf("an unknown face got %d", code)
 	}
@@ -1068,5 +1071,43 @@ func TestTheEnchantedCeiling(t *testing.T) {
 	screen.Tick()
 	if !take() {
 		t.Error("a new minute brought no new loop")
+	}
+}
+
+func TestBadges(t *testing.T) {
+	dir := t.TempDir()
+	badges = OpenBadges(dir)
+	defer func() { badges = nil }()
+	now := time.Date(2026, 12, 16, 20, 0, 0, 0, time.UTC)
+	plain := toPixels(render(t, faces["scarlet"](now, 10, "de", "")))
+	// A green square as a crest.
+	crest := image.NewRGBA(image.Rect(0, 0, 600, 600))
+	for i := range crest.Pix {
+		crest.Pix[i] = []uint8{0, 255, 0, 255}[i%4]
+	}
+	var encoded bytes.Buffer
+	_ = png.Encode(&encoded, crest)
+	if err := badges.Set("scarlet", encoded.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	if badges.Set("scarlet", []byte("not a picture")) == nil || badges.Set("sky", encoded.Bytes()) == nil || badges.Set("../x", encoded.Bytes()) == nil {
+		t.Error("something that is not a badge for a face passed")
+	}
+	with := render(t, faces["scarlet"](now, 10, "de", ""))
+	if !near(with.RGBAAt(120, 60), 0, 255, 0) {
+		t.Errorf("the badge is not on the face: %v", with.RGBAAt(120, 60))
+	}
+	if slices.Equal(plain, toPixels(with)) {
+		t.Error("the face did not change")
+	}
+	// Kept small, and over a restart; and it goes when it is taken away.
+	if kept := OpenBadges(dir).For("scarlet"); kept == "" || len(kept) > 20_000 {
+		t.Errorf("after a restart the badge is %d bytes", len(kept))
+	}
+	if err := badges.Set("scarlet", nil); err != nil || badges.For("scarlet") != "" || OpenBadges(dir).For("scarlet") != "" {
+		t.Error("the badge did not go away")
+	}
+	if !slices.Equal(plain, toPixels(render(t, faces["scarlet"](now, 10, "de", "")))) {
+		t.Error("without its badge the face is not as it was")
 	}
 }

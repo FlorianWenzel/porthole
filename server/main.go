@@ -6,16 +6,17 @@
 //
 // Settings, all from the environment:
 //
-//	PORTHOLE_TOKEN      what callers of /mcp and /api must present as a bearer token
-//	PORTHOLE_DEVICE_KEY what a display must present; built into its firmware
-//	PORTHOLE_TIMEZONE   for the clock (default Europe/Berlin)
-//	PORTHOLE_FACE       the clock face to start with (default helm; see faces.go)
-//	PORTHOLE_LANG       "de" for German dates and page; English otherwise
-//	PORTHOLE_PAGE_CODE  if set, a page for people at "/": letters to the
-//	                    display, clock face, countdown, behind this code
-//	PORTHOLE_TITLE      the page's heading (default Porthole)
-//	PORTHOLE_DATA       a folder to keep the page's settings in
-//	PORT                default 8080
+//		PORTHOLE_TOKEN      what callers of /mcp and /api must present as a bearer token
+//		PORTHOLE_DEVICE_KEY what a display must present; built into its firmware
+//		PORTHOLE_TIMEZONE   for the clock (default Europe/Berlin)
+//	  PORTHOLE_FACE       the clock face to start with (default helm; see faces.go)
+//	  PORTHOLE_FACES      the faces the page offers, e.g. "sky,gold" (default all)
+//		PORTHOLE_LANG       "de" for German dates and page; English otherwise
+//		PORTHOLE_PAGE_CODE  if set, a page for people at "/": letters to the
+//		                    display, clock face, countdown, behind this code
+//		PORTHOLE_TITLE      the page's heading (default Porthole)
+//		PORTHOLE_DATA       a folder to keep the page's settings in
+//		PORT                default 8080
 package main
 
 import (
@@ -130,6 +131,22 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.screen.Clear()
 		writeJSON(w, http.StatusOK, s.screen.Describe())
 	case route == "GET /api/screen":
+		writeJSON(w, http.StatusOK, s.screen.Describe())
+	case strings.HasPrefix(r.URL.Path, "/api/badge/") && (r.Method == http.MethodPut || r.Method == http.MethodDelete):
+		var picture []byte
+		if r.Method == http.MethodPut {
+			data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBadgeBytes))
+			if err != nil {
+				writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "the picture is too large"})
+				return
+			}
+			picture = data
+		}
+		if err := badges.Set(strings.TrimPrefix(r.URL.Path, "/api/badge/"), picture); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		s.screen.Refresh()
 		writeJSON(w, http.StatusOK, s.screen.Describe())
 	case route == "GET /api/screen.png":
 		w.Header().Set("Content-Type", "image/png")
@@ -247,9 +264,21 @@ func main() {
 	if title == "" {
 		title = "Porthole"
 	}
+	// Which faces the page offers: all of them, or those named.
+	offered := faceNames
+	if list := os.Getenv("PORTHOLE_FACES"); list != "" {
+		offered = nil
+		for _, name := range strings.Split(list, ",") {
+			if name = strings.TrimSpace(name); !validFace(name) {
+				log.Fatalf("PORTHOLE_FACES: no face called %q; there are %s", name, strings.Join(faceNames, ", "))
+			}
+			offered = append(offered, name)
+		}
+	}
+	badges = OpenBadges(os.Getenv("PORTHOLE_DATA"))
 	weather := NewWeather()
 	screen.SkyNow = weather.Sky
-	page := &Page{Code: os.Getenv("PORTHOLE_PAGE_CODE"), Title: title, Lang: lang, Secret: token, Store: store, Screen: screen, Zone: zone, Weather: weather}
+	page := &Page{Code: os.Getenv("PORTHOLE_PAGE_CODE"), Title: title, Lang: lang, Secret: token, Store: store, Screen: screen, Zone: zone, Weather: weather, Faces: offered}
 	page.Apply()
 	// Only a face that shows the sky needs the weather.
 	go weather.Keep(func() Place {

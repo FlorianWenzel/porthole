@@ -20,10 +20,10 @@ var faces = map[string]Face{
 	"helm":      helmFace,
 	"gold":      goldFace,
 	"parchment": parchmentFace,
-	"scarlet":   colourFace("#6d0f14", "#e3b23c", "#f6e7c1"),
-	"emerald":   colourFace("#103d26", "#c9d1d3", "#eef3f0"),
-	"sapphire":  colourFace("#0d1b45", "#c08a4a", "#e9eefb"),
-	"amber":     colourFace("#e9b52c", "#1c1a17", "#1c1a17"),
+	"scarlet":   colourFace("scarlet", "#6d0f14", "#e3b23c", "#f6e7c1"),
+	"emerald":   colourFace("emerald", "#103d26", "#c9d1d3", "#eef3f0"),
+	"sapphire":  colourFace("sapphire", "#0d1b45", "#c08a4a", "#e9eefb"),
+	"amber":     colourFace("amber", "#e9b52c", "#1c1a17", "#1c1a17"),
 }
 
 // The faces in the order they are offered. "sky", the enchanted ceiling, is
@@ -172,21 +172,28 @@ func parchmentFace(now time.Time, lit int, lang, note string) string {
 
 // colourFace: one strong colour with a second for the marks and the stripes
 // of a scarf; the time in a third.
-func colourFace(main, accent, text string) Face {
+//
+// If the face has been given a badge (see badges.go), that takes the place
+// of the scarf.
+func colourFace(name, main, accent, text string) Face {
 	return func(now time.Time, lit int, lang, note string) string {
 		// the scarf: a band of stripes across the top of the face
 		var scarf strings.Builder
-		for i := 0; i < 5; i++ {
-			if i%2 == 0 {
-				fmt.Fprintf(&scarf, `<rect x="0" y="%d" width="240" height="9" fill="%s" opacity="0.9"/>`, 42+i*9, accent)
+		if badge := badges.For(name); badge != "" {
+			fmt.Fprintf(&scarf, `<image x="78" y="20" width="84" height="84" href="%s"/>`, badge)
+		} else {
+			for i := 0; i < 5; i++ {
+				if i%2 == 0 {
+					fmt.Fprintf(&scarf, `<rect x="0" y="%d" width="240" height="9" fill="%s" opacity="0.9"/>`, 42+i*9, accent)
+				}
 			}
 		}
 		// the unlit marks: the accent, mostly faded into the main colour
 		inner := `<g opacity="0.28">` + dots(-1, accent, accent) + `</g>` + litDots(lit, accent) +
 			scarf.String() +
-			line(146, 68, text, now.Format("15:04"), true, false) +
-			line(174, 16, accent, weekday(now, lang)+", "+dayAndMonth(now, lang), false, false) +
-			noteLine(196, text, note)
+			line(158, 62, text, now.Format("15:04"), true, false) +
+			line(182, 15, accent, weekday(now, lang)+", "+dayAndMonth(now, lang), false, false) +
+			noteLine(201, text, note)
 		return faceOn(main, inner)
 	}
 }

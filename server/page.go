@@ -38,6 +38,8 @@ type Page struct {
 	Zone   *time.Location
 	// Where the weather comes from; nil: none.
 	Weather *Weather
+	// The faces offered on the page.
+	Faces []string
 
 	mu          sync.Mutex
 	wrong       int
@@ -137,7 +139,7 @@ func (p *Page) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case "GET /page/face.png":
 		name := r.URL.Query().Get("name")
-		if !validFace(name) {
+		if !p.offers(name) {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such face"})
 			return
 		}
@@ -175,7 +177,7 @@ func (p *Page) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.Screen.Clear()
 	case "POST /page/face":
 		name := text("face", 32)
-		if !validFace(name) {
+		if !p.offers(name) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "no such face"})
 			return
 		}
@@ -229,11 +231,20 @@ func (p *Page) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, p.state())
 }
 
+func (p *Page) offers(face string) bool {
+	for _, offered := range p.Faces {
+		if offered == face {
+			return true
+		}
+	}
+	return false
+}
+
 func (p *Page) state() map[string]any {
 	settings, described := p.Store.Get(), p.Screen.Describe()
 	return map[string]any{
 		"title": p.Title, "lang": p.Lang,
-		"face": settings.Face, "faces": faceNames,
+		"face": settings.Face, "faces": p.Faces,
 		"countdown_label": settings.CountdownLabel, "countdown_date": settings.CountdownDate,
 		"place":   settings.Place.Name,
 		"showing": described.Showing, "connected": described.Connected > 0,
