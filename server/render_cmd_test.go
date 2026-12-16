@@ -104,7 +104,7 @@ func TestFaceSheet(t *testing.T) {
 	draw.Draw(sheet, sheet.Bounds(), image.NewUniform(color.RGBA{0x44, 0x44, 0x44, 255}), image.Point{}, draw.Src)
 	for i, name := range faceNames {
 		note := ""
-		if i == 2 {
+		if name == "parchment" || name == "snitch" {
 			note = "noch 12 Tage bis Geburtstag"
 		}
 		svg := ""

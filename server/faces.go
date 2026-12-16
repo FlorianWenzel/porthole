@@ -18,6 +18,7 @@ type Face func(now time.Time, lit int, lang, note string) string
 
 var faces = map[string]Face{
 	"helm":      helmFace,
+	"snitch":    snitchFace,
 	"gold":      goldFace,
 	"parchment": parchmentFace,
 	"scarlet":   colourFace("scarlet", "#6d0f14", "#e3b23c", "#f6e7c1"),
@@ -28,7 +29,7 @@ var faces = map[string]Face{
 
 // The faces in the order they are offered. "sky", the enchanted ceiling, is
 // one too, but drawn differently: see sky.go.
-var faceNames = []string{"sky", "gold", "parchment", "scarlet", "emerald", "sapphire", "amber", "helm"}
+var faceNames = []string{"snitch", "sky", "gold", "parchment", "scarlet", "emerald", "sapphire", "amber", "helm"}
 
 func validFace(name string) bool {
 	_, ok := faces[name]
@@ -127,6 +128,62 @@ func wingedBall(cx, cy, r float64, gold, pale string) string {
 	fmt.Fprintf(&b, `<circle cx="%g" cy="%g" r="%g" fill="none" stroke="#7a5a12" stroke-width="1" opacity="0.6"/>`, cx, cy, r*0.6)
 	fmt.Fprintf(&b, `<circle cx="%g" cy="%g" r="%g" fill="#fff6d0" opacity="0.7"/>`, cx-r*0.35, cy-r*0.35, r*0.22)
 	return b.String()
+}
+
+// snitchFace makes the display part of the golden ball it sits in: polished
+// gold, engraved with rings and curls like the ball itself, the time cut
+// into it. The seconds are sixty small studs round the rim that catch the
+// light one by one.
+func snitchFace(now time.Time, lit int, lang, note string) string {
+	const deep, shine = "#5a3d08", "#fff3c0"
+	// Cut into the metal: a dark line with a bright edge below it.
+	engraved := func(shape string, width float64) string {
+		return fmt.Sprintf(`<g fill="none" stroke-linecap="round"><g transform="translate(0.9 1.1)" stroke="%s" stroke-width="%g" opacity="0.55">%s</g><g stroke="%s" stroke-width="%g" opacity="0.8">%s</g></g>`,
+			shine, width, shape, deep, width, shape)
+	}
+	var curls strings.Builder
+	for _, side := range []float64{1, -1} {
+		// above the time, a pair of curls that spread like wings; below
+		// it, a smaller pair
+		x := func(d float64) float64 { return 120 + side*d }
+		fmt.Fprintf(&curls, `<path d="M%.1f 84 C%.1f 60 %.1f 46 %.1f 56 C%.1f 64 %.1f 76 %.1f 72 C%.1f 69 %.1f 62 %.1f 63"/>`,
+			x(4), x(22), x(62), x(78), x(88), x(78), x(66), x(58), x(60), x(66))
+		fmt.Fprintf(&curls, `<path d="M%.1f 84 C%.1f 72 %.1f 66 %.1f 70"/>`, x(4), x(14), x(30), x(40))
+		fmt.Fprintf(&curls, `<path d="M%.1f 196 C%.1f 208 %.1f 212 %.1f 204 C%.1f 198 %.1f 196 %.1f 200"/>`,
+			x(4), x(16), x(40), x(46), x(50), x(42), x(38))
+	}
+	var studs strings.Builder
+	for i := 0; i < 60; i++ {
+		x, y := podAt(i)
+		if i <= lit {
+			fmt.Fprintf(&studs, `<circle cx="%.1f" cy="%.1f" r="3.2" fill="%s"/>`, x, y, shine)
+		} else {
+			fmt.Fprintf(&studs, `<circle cx="%.1f" cy="%.1f" r="2.1" fill="%s" opacity="0.75"/>`, x, y, deep)
+		}
+	}
+	text := func(y, size float64, words string, bold bool) string {
+		weight := 400
+		if bold {
+			weight = 700
+		}
+		return fmt.Sprintf(`<text x="121" y="%g" text-anchor="middle" font-size="%g" font-weight="%d" fill="%s" opacity="0.6">%s</text><text x="120" y="%g" text-anchor="middle" font-size="%g" font-weight="%d" fill="#3a2604">%s</text>`,
+			y+1.3, size, weight, shine, escapeXML(words), y, size, weight, escapeXML(words))
+	}
+	noteSize := 13.0
+	for noteSize > 9 && TextWidth(note, noteSize, false) > 120 {
+		noteSize -= 0.5
+	}
+	inner := `<defs><radialGradient id="ball" cx="0.38" cy="0.3" r="0.85"><stop offset="0" stop-color="#fbe9a6"/><stop offset="0.35" stop-color="#e6bb47"/><stop offset="0.75" stop-color="#c2912a"/><stop offset="1" stop-color="#8c6715"/></radialGradient></defs>` +
+		`<rect width="240" height="240" fill="url(#ball)"/>` +
+		engraved(`<circle cx="120" cy="120" r="103"/>`, 1.6) +
+		engraved(curls.String(), 2.2) +
+		studs.String() +
+		text(144, 60, now.Format("15:04"), true) +
+		text(168, 15, weekday(now, lang)+", "+dayAndMonth(now, lang), false)
+	if note != "" {
+		inner += text(186, noteSize, note, false)
+	}
+	return `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="0 0 240 240">` + inner + `</svg>`
 }
 
 // goldFace: gold on black, a winged ball above the time.
