@@ -6,17 +6,19 @@
 //
 // Settings, all from the environment:
 //
-//		PORTHOLE_TOKEN      what callers of /mcp and /api must present as a bearer token
-//		PORTHOLE_DEVICE_KEY what a display must present; built into its firmware
-//		PORTHOLE_TIMEZONE   for the clock (default Europe/Berlin)
-//	  PORTHOLE_FACE       the clock face to start with (default helm; see faces.go)
+//			PORTHOLE_TOKEN      what callers of /mcp and /api must present as a bearer token
+//			PORTHOLE_DEVICE_KEY what a display must present; built into its firmware
+//			PORTHOLE_TIMEZONE   for the clock (default Europe/Berlin)
+//		  PORTHOLE_FACE       the clock face to start with (default helm; see faces.go)
+//	  PORTHOLE_NEWS       an RSS feed for the face that looks like a newspaper
+//	  PORTHOLE_PAPER      that newspaper's name
 //	  PORTHOLE_FACES      the faces the page offers, e.g. "sky,gold" (default all)
-//		PORTHOLE_LANG       "de" for German dates and page; English otherwise
-//		PORTHOLE_PAGE_CODE  if set, a page for people at "/": letters to the
-//		                    display, clock face, countdown, behind this code
-//		PORTHOLE_TITLE      the page's heading (default Porthole)
-//		PORTHOLE_DATA       a folder to keep the page's settings in
-//		PORT                default 8080
+//			PORTHOLE_LANG       "de" for German dates and page; English otherwise
+//			PORTHOLE_PAGE_CODE  if set, a page for people at "/": letters to the
+//			                    display, clock face, countdown, behind this code
+//			PORTHOLE_TITLE      the page's heading (default Porthole)
+//			PORTHOLE_DATA       a folder to keep the page's settings in
+//			PORT                default 8080
 package main
 
 import (
@@ -283,6 +285,14 @@ func main() {
 	inbox, err := OpenInbox(os.Getenv("PORTHOLE_DATA"))
 	if err != nil {
 		log.Fatalf("PORTHOLE_DATA: %v", err)
+	}
+	// The newspaper face: its name, and the feed its headlines come from.
+	if name := os.Getenv("PORTHOLE_PAPER"); name != "" {
+		paperName = name
+	}
+	if feed := os.Getenv("PORTHOLE_NEWS"); feed != "" {
+		news = &News{Feed: feed, Client: &http.Client{Timeout: 15 * time.Second}}
+		go news.Keep(log.Printf)
 	}
 	weather := NewWeather()
 	screen.SkyNow = weather.Sky

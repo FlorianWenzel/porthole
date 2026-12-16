@@ -22,6 +22,7 @@ var faces = map[string]Face{
 	"snitch":    snitchFace,
 	"gold":      goldFace,
 	"parchment": parchmentFace,
+	"paper":     paperFace,
 	"scarlet":   colourFace("scarlet", "#6d0f14", "#e3b23c", "#f6e7c1"),
 	"emerald":   colourFace("emerald", "#103d26", "#c9d1d3", "#eef3f0"),
 	"sapphire":  colourFace("sapphire", "#0d1b45", "#c08a4a", "#e9eefb"),
@@ -30,7 +31,7 @@ var faces = map[string]Face{
 
 // The faces in the order they are offered. "sky", the enchanted ceiling, is
 // one too, but drawn differently: see sky.go.
-var faceNames = []string{"snitch", "sky", "gold", "parchment", "scarlet", "emerald", "sapphire", "amber", "helm"}
+var faceNames = []string{"snitch", "sky", "gold", "parchment", "paper", "scarlet", "emerald", "sapphire", "amber", "helm"}
 
 func validFace(name string) bool {
 	_, ok := faces[name]
@@ -234,6 +235,82 @@ func parchmentFace(now time.Time, lit int, lang, note, marks string) string {
 		line(168, 16, "#7b5a34", dayAndMonth(now, lang), false, true) +
 		noteLine(190, ink, note)
 	return faceOn("#ead9b0", inner)
+}
+
+// paperFace is the front page of a newspaper: its name, the day, and under
+// them a headline from the news (see news.go), a new one every minute. The
+// time is small, in the corner where a paper has its price.
+func paperFace(now time.Time, lit int, lang, note, marks string) string {
+	const paper, ink, grey = "#e9e2cf", "#1d1a16", "#6b6558"
+	var ticks strings.Builder
+	for i := 0; i < 60; i++ {
+		x, y := podAt(i)
+		radius, colour := 1.6, "#c9c0a8"
+		if i <= lit {
+			radius, colour = 2.8, or(marks, ink)
+		}
+		fmt.Fprintf(&ticks, `<circle cx="%.1f" cy="%.1f" r="%g" fill="%s"/>`, x, y, radius, colour)
+	}
+	// the name, as wide as it may be
+	nameSize := 22.0
+	for nameSize > 12 && TextWidth(paperName, nameSize, true) > 150 {
+		nameSize -= 0.5
+	}
+	headline := news.Headline(now)
+	if headline == "" {
+		headline = "No news today."
+		if lang == "de" {
+			headline = "Heute keine Nachrichten."
+		}
+	}
+	// Many papers put a word or two before a colon ("Weather: ..."): that
+	// goes above the headline, small, as papers print it.
+	kicker := ""
+	if before, after, found := strings.Cut(headline, ": "); found && len([]rune(before)) <= 28 && len([]rune(after)) >= 12 {
+		kicker, headline = before, after
+	}
+	room, first := 92.0, 86.0
+	var words strings.Builder
+	if kicker != "" {
+		kickerSize := 11.5
+		for kickerSize > 8 && TextWidth(strings.ToUpper(kicker), kickerSize, true) > 150 {
+			kickerSize -= 0.5
+		}
+		fmt.Fprintf(&words, `<text x="120" y="97" text-anchor="middle" font-size="%g" font-weight="700" fill="#8f1d1d">%s</text>`, kickerSize, escapeXML(strings.ToUpper(kicker)))
+		room, first = 80, 100
+	}
+	// the headline, as large as fits
+	var lines []string
+	size := 21.0
+	for ; size >= 13; size-- {
+		width := 172 - (21-size)*1.5
+		lines = wrap(headline, width, size, true, 6)
+		// (a size at which a long word would have to be cut in two is
+		// passed over while there are smaller ones)
+		whole := true
+		for _, word := range strings.Fields(headline) {
+			whole = whole && TextWidth(word, size, true) <= width
+		}
+		if float64(len(lines))*size*1.16 <= room && (whole || size == 13) {
+			break
+		}
+	}
+	if size < 13 {
+		size = 13
+		lines = wrap(headline, 178, size, true, int(room/(13*1.16)))
+	}
+	top := first + (room-float64(len(lines))*size*1.16)/2 + size*0.85
+	for i, text := range lines {
+		fmt.Fprintf(&words, `<text x="120" y="%.1f" text-anchor="middle" font-size="%g" font-weight="700" fill="%s">%s</text>`, top+float64(i)*size*1.16, size, ink, escapeXML(text))
+	}
+	inner := ticks.String() +
+		fmt.Sprintf(`<text x="120" y="52" text-anchor="middle" font-size="%g" font-weight="700" font-style="italic" fill="%s">%s</text>`, nameSize, ink, escapeXML(paperName)) +
+		fmt.Sprintf(`<path d="M52 60 H188 M52 63.5 H188" stroke="%s" stroke-width="1.2"/><path d="M40 80 H200" stroke="%s" stroke-width="0.8"/>`, ink, ink) +
+		fmt.Sprintf(`<text x="120" y="75" text-anchor="middle" font-size="10.5" fill="%s">%s</text>`, grey, escapeXML(strings.ToUpper(weekday(now, lang)+" · "+dayAndMonth(now, lang)))) +
+		words.String() +
+		fmt.Sprintf(`<path d="M56 184 H184" stroke="%s" stroke-width="0.8"/>`, ink) +
+		line(206, 21, ink, now.Format("15:04"), true, false)
+	return faceOn(paper, inner)
 }
 
 // colourFace: one strong colour with a second for the marks and the stripes

@@ -230,3 +230,47 @@ func TestBadgeSheet(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Writes the newspaper face with a few real-looking headlines to
+// PORTHOLE_PAPER_SHEET. Skipped otherwise.
+func TestPaperSheet(t *testing.T) {
+	out := os.Getenv("PORTHOLE_PAPER_SHEET")
+	if out == "" {
+		t.Skip("no file named")
+	}
+	old := paperName
+	paperName = "Der Tagesprophet"
+	defer func() { paperName, news = old, nil }()
+	headlines := []string{
+		"Neue Euro-Scheine: Hast du mal nen Mauerläufer?",
+		"Lawinenrettung: So rettete Kira einem Snowboarder das Leben",
+		"Städtische Finanzen: „Die finanzielle Lage Münchens war noch nie so ernst wie heute“",
+		"Volkswagen-Aufsichtsrat genehmigt US-Werk für Audi",
+	}
+	const cell = 250
+	sheet := image.NewRGBA(image.Rect(0, 0, len(headlines)*cell+5, cell+5))
+	draw.Draw(sheet, sheet.Bounds(), image.NewUniform(color.RGBA{0x44, 0x44, 0x44, 255}), image.Point{}, draw.Src)
+	now := time.Date(2026, 12, 16, 20, 47, 38, 0, time.UTC)
+	for i, headline := range headlines {
+		news = &News{headlines: []string{headline}}
+		picture, err := RenderSVG(paperFace(now, 38, "de", "", ""))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for y := 0; y < Side; y++ {
+			for x := 0; x < Side; x++ {
+				if inside[y*Side+x] {
+					sheet.Set(i*cell+5+x, 5+y, picture.At(x, y))
+				}
+			}
+		}
+	}
+	file, err := os.Create(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	if err := png.Encode(file, sheet); err != nil {
+		t.Fatal(err)
+	}
+}

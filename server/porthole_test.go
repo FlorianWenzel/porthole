@@ -1209,3 +1209,45 @@ func TestBadges(t *testing.T) {
 		t.Error("without its badge the face is not as it was")
 	}
 }
+
+func TestTheNews(t *testing.T) {
+	feeds := map[string]string{
+		"/a": `<rss><channel><item><title>Wetter: Schnee bis ins Flachland</title></item><item><title>Podcast: Auf den Punkt</title></item><item><title> Zweite   Meldung </title></item></channel></rss>`,
+		"/b": `<feed><entry><title>Aus dem anderen Blatt</title></entry><entry><title>Wetter: Schnee bis ins Flachland</title></entry></feed>`,
+	}
+	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if body, ok := feeds[r.URL.Path]; ok {
+			io.WriteString(w, body)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer service.Close()
+	paper := &News{Feed: service.URL + "/a, " + service.URL + "/b," + service.URL + "/gone", Client: service.Client()}
+	if paper.Headline(time.Now()) != "" || (*News)(nil).Headline(time.Now()) != "" {
+		t.Error("news before any was fetched")
+	}
+	if err := paper.Fetch(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	// One from each in turn, nothing twice, and nothing that is not news.
+	if want := []string{"Wetter: Schnee bis ins Flachland", "Aus dem anderen Blatt", "Zweite Meldung"}; !slices.Equal(paper.headlines, want) {
+		t.Errorf("headlines: %q", paper.headlines)
+	}
+	first := time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC)
+	if paper.Headline(first) == paper.Headline(first.Add(time.Minute)) || paper.Headline(first) != paper.Headline(first.Add(3*time.Minute)) {
+		t.Error("the headlines do not take turns by the minute")
+	}
+	if err := (&News{Feed: service.URL + "/gone", Client: service.Client()}).Fetch(context.Background()); err == nil {
+		t.Error("a feed that is not there gave no error")
+	}
+	// On the face: with a headline, with a very long one, and with none.
+	old := news
+	defer func() { news = old }()
+	for _, headlines := range [][]string{paper.headlines, {strings.Repeat("Sehr lange Schlagzeile ", 12)}, nil} {
+		news = &News{headlines: headlines}
+		if pixels := toPixels(render(t, paperFace(first, 10, "de", "", ""))); !slices.ContainsFunc(pixels, func(p uint16) bool { return p < 0x3000 && p != 0 }) {
+			t.Error("the paper prints nothing dark")
+		}
+	}
+}

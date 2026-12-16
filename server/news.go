@@ -1,0 +1,145 @@
+package main
+
+// Headlines for the face that looks like a newspaper, from any RSS feeds
+// (several, with commas between them). Fetched every quarter of an hour.
+
+import (
+	"context"
+	"encoding/xml"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+)
+
+const newsEvery = 15 * time.Minute
+
+type News struct {
+	Feed   string // the feeds' addresses, with commas between; "": no news
+	Client *http.Client
+
+	mu        sync.Mutex
+	headlines []string
+}
+
+// Headline gives the headline for a moment: a new one each minute, round
+// and round through those of the feed. "" if there are none.
+func (n *News) Headline(now time.Time) string {
+	if n == nil {
+		return ""
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if len(n.headlines) == 0 {
+		return ""
+	}
+	return n.headlines[(now.Hour()*60+now.Minute())%len(n.headlines)]
+}
+
+// Fetch reads the feeds and keeps their headlines, taking one from each in
+// turn so that the paper is a mix.
+func (n *News) Fetch(ctx context.Context) error {
+	var each [][]string
+	var last error
+	for _, address := range strings.Split(n.Feed, ",") {
+		titles, err := n.read(ctx, strings.TrimSpace(address))
+		if err != nil {
+			last = err
+			continue
+		}
+		each = append(each, titles)
+	}
+	var headlines []string
+	seen := map[string]bool{}
+	for i := 0; len(headlines) < 40; i++ {
+		more := false
+		for _, titles := range each {
+			if i < len(titles) {
+				more = true
+				if !seen[titles[i]] {
+					seen[titles[i]] = true
+					headlines = append(headlines, titles[i])
+				}
+			}
+		}
+		if !more {
+			break
+		}
+	}
+	if len(headlines) == 0 {
+		if last == nil {
+			last = fmt.Errorf("the feeds have no headlines")
+		}
+		return last
+	}
+	n.mu.Lock()
+	n.headlines = headlines
+	n.mu.Unlock()
+	return nil
+}
+
+// Not news: what feeds carry besides.
+var notNews = []string{"podcast", "newsletter", "news-überblick", "liveblog", "live:", "quiz", "rätsel", "video:", "sz plus", "anzeige"}
+
+func (n *News) read(ctx context.Context, address string) ([]string, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("User-Agent", "porthole (a desk display)")
+	response, err := n.Client.Do(request)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("the feed %s answered %d", address, response.StatusCode)
+	}
+	var feed struct {
+		Items []struct {
+			Title string `xml:"title"`
+		} `xml:"channel>item"`
+		Entries []struct {
+			Title string `xml:"title"`
+		} `xml:"entry"` // Atom
+	}
+	if err := xml.NewDecoder(io.LimitReader(response.Body, 2<<20)).Decode(&feed); err != nil {
+		return nil, err
+	}
+	var titles []string
+titles:
+	for _, item := range append(feed.Items, feed.Entries...) {
+		title := strings.Join(strings.Fields(item.Title), " ")
+		if title == "" {
+			continue
+		}
+		for _, word := range notNews {
+			if strings.Contains(strings.ToLower(title), word) {
+				continue titles
+			}
+		}
+		titles = append(titles, title)
+	}
+	return titles, nil
+}
+
+// Keep fetches the feed now and every quarter of an hour. It does not return.
+func (n *News) Keep(logf func(string, ...any)) {
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		err := n.Fetch(ctx)
+		cancel()
+		if err != nil {
+			logf("the news: %v", err)
+		}
+		time.Sleep(newsEvery)
+	}
+}
+
+// The news the paper face prints, and the paper's name; set once at start.
+var (
+	news      *News
+	paperName = "The Daily Porthole"
+)
