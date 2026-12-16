@@ -56,6 +56,7 @@
     <section>
       <h2 data-t="letter"></h2>
       <p data-t="invite"></p>
+      <img class="glass" id="preview" alt="">
       <label for="text"><span data-t="words"></span> <span class="count" id="count"></span></label>
       <textarea id="text" maxlength="64"></textarea>
       <label for="from" data-t="from"></label>
@@ -248,6 +249,7 @@
     speak(hello.answer.lang, hello.answer.title);
     if (hello.answer.letter) $("text").maxLength = hello.answer.letter;
     counted();
+    preview();
     if (hello.answer.inside) {
       const r = await call("/page/state");
       if (r.ok) { show(r.answer); refreshGlass(); return; }
@@ -257,7 +259,12 @@
 
   // everyone: a letter
   const counted = () => { $("count").textContent = $("text").value.length + "/" + $("text").maxLength; };
-  $("text").oninput = counted;
+  // the letter as it will look on the display, a moment after each change
+  let waiting = 0;
+  const preview = () => { $("preview").src = "/page/preview.png?" + new URLSearchParams({ text: $("text").value, from: $("from").value }); };
+  const soon = () => { clearTimeout(waiting); waiting = setTimeout(preview, 350); };
+  $("text").oninput = () => { counted(); soon(); };
+  $("from").oninput = soon;
   try { $("from").value = localStorage.getItem("from") || ""; } catch {}
   $("send").onclick = async () => {
     const problem = $("letterProblem");
@@ -269,7 +276,7 @@
     const r = await call("/page/letter", { text, from: $("from").value, website: $("website").value }).catch(() => ({ ok: false, answer: {} }));
     $("send").disabled = false;
     if (!r.ok) { problem.textContent = t[r.answer.error] || t.failed; problem.hidden = false; return; }
-    $("text").value = ""; counted();
+    $("text").value = ""; counted(); preview();
     $("sent").textContent = t.sent; $("sent").hidden = false;
   };
 

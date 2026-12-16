@@ -867,6 +867,15 @@ func TestThePageForPeople(t *testing.T) {
 		t.Errorf("hello got %d %s", code, body)
 	}
 
+	// Anyone may see what a letter would look like, however odd its words.
+	for _, query := range []string{"", "?text=Hallo&from=Florian", "?text=" + strings.Repeat("x", 500) + "&from=%3Cb%3E"} {
+		if code, body := call("GET", "/page/preview.png"+query, ""); code != 200 || !strings.HasPrefix(body, "\x89PNG") {
+			t.Errorf("the preview %q got %d", query, code)
+		}
+	}
+	if len(inbox.Letters()) != 0 {
+		t.Error("a preview was kept as a letter")
+	}
 	// Anyone may send a letter. They queue up, the oldest showing, and
 	// stay until they are read.
 	if code, _ := call("POST", "/page/letter", `{"text":"   "}`); code != 400 {

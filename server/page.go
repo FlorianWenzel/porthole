@@ -136,6 +136,28 @@ func (p *Page) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "GET /page/hello":
 		writeJSON(w, http.StatusOK, map[string]any{"title": p.Title, "lang": p.Lang, "inside": p.allowed(r), "letter": maxLetter})
 		return
+	case "GET /page/preview.png":
+		// What a letter will look like on the display, while it is written.
+		cut := func(value string, max int) string {
+			value = strings.Join(strings.Fields(value), " ")
+			if runes := []rune(value); len(runes) > max {
+				value = string(runes[:max])
+			}
+			return value
+		}
+		words := cut(r.URL.Query().Get("text"), maxLetter)
+		if words == "" {
+			words = "…"
+		}
+		frame, err := drawFrame(letterCard(Card{Text: words, From: cut(r.URL.Query().Get("from"), 24), Lang: p.Lang}))
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not draw"})
+			return
+		}
+		w.Header().Set("Content-Type", "image/png")
+		w.Header().Set("Cache-Control", "private, max-age=300")
+		_, _ = w.Write(frame.PNG())
+		return
 	case "POST /page/letter":
 		// A field no person fills in: whatever does is not a person.
 		if text("website", 10) != "" {
