@@ -24,6 +24,8 @@ type Settings struct {
 	// A colour for the marks that count the seconds ("#rrggbb"); "": each
 	// face's own.
 	Marks string `json:"marks"`
+	// Do not show headlines as they come in.
+	NoBulletins bool `json:"no_bulletins"`
 	// Whose sky the enchanted ceiling shows.
 	Place Place `json:"place"`
 }

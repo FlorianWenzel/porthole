@@ -10,6 +10,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Card is what callers hand in: the tools' arguments and the API's body.
@@ -73,7 +74,7 @@ var colours = map[string]string{
 
 var colourNames = []string{"blue", "amber", "green", "red", "grey", "purple", "cyan", "white"}
 
-var kinds = []string{"status", "value", "progress", "text", "letter", "svg", "timer", "animation"}
+var kinds = []string{"status", "value", "progress", "text", "letter", "news", "svg", "timer", "animation"}
 
 var xmlEscaper = strings.NewReplacer("<", "&lt;", ">", "&gt;", "&", "&amp;", `"`, "&quot;", "'", "&#39;")
 
@@ -407,6 +408,16 @@ func svgFor(c Card) (string, error) {
 			return "", errors.New("text is empty")
 		}
 		return letterCard(c), nil
+	case "news":
+		// A headline just in, on the paper's front page.
+		if strings.TrimSpace(c.Text) == "" {
+			return "", errors.New("text is empty")
+		}
+		foot := "· just in ·"
+		if c.Lang == "de" {
+			foot = "· soeben ·"
+		}
+		return paperPage(time.Now(), c.Text, foot, -1, c.Lang, ""), nil
 	case "svg":
 		if !strings.Contains(c.SVG, "<svg") {
 			return "", errors.New("svg must be an SVG document")

@@ -1,7 +1,7 @@
 package main
 
 // Headlines for the face that looks like a newspaper, from any RSS feeds
-// (several, with commas between them). Fetched every quarter of an hour.
+// (several, with commas between them). Fetched every few minutes; a headline that was not there before can be shown the moment it comes in.
 
 import (
 	"context"
@@ -14,14 +14,19 @@ import (
 	"time"
 )
 
-const newsEvery = 15 * time.Minute
+const newsEvery = 3 * time.Minute
 
 type News struct {
 	Feed   string // the feeds' addresses, with commas between; "": no news
 	Client *http.Client
 
+	// OnNew is called with each headline that was not in the feeds before
+	// (not with those of the first reading), the newest last.
+	OnNew func(headline string)
+
 	mu        sync.Mutex
 	headlines []string
+	known     map[string]bool // every headline seen so far; nil before the first reading
 }
 
 // Headline gives the headline for a moment: a new one each minute, round
@@ -76,12 +81,35 @@ func (n *News) Fetch(ctx context.Context) error {
 	}
 	n.mu.Lock()
 	n.headlines = headlines
+	var fresh []string
+	first := n.known == nil
+	if first {
+		n.known = map[string]bool{}
+	}
+	for _, headline := range headlines {
+		if !n.known[headline] {
+			n.known[headline] = true
+			fresh = append(fresh, headline)
+		}
+	}
+	if len(n.known) > 5000 { // start over rather than remember for ever
+		n.known = map[string]bool{}
+		for _, headline := range headlines {
+			n.known[headline] = true
+		}
+	}
 	n.mu.Unlock()
+	if !first && n.OnNew != nil {
+		// The feeds list the newest first; hand them on oldest first.
+		for i := len(fresh) - 1; i >= 0; i-- {
+			n.OnNew(fresh[i])
+		}
+	}
 	return nil
 }
 
 // Not news: what feeds carry besides.
-var notNews = []string{"podcast", "newsletter", "news-überblick", "liveblog", "live:", "quiz", "rätsel", "video:", "sz plus", "anzeige"}
+var notNews = []string{"podcast", "newsletter", "news-überblick", "newsblog", "liveblog", "live:", "quiz", "rätsel", "video:", "sz plus", "anzeige"}
 
 func (n *News) read(ctx context.Context, address string) ([]string, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
@@ -125,7 +153,7 @@ titles:
 	return titles, nil
 }
 
-// Keep fetches the feed now and every quarter of an hour. It does not return.
+// Keep reads the feeds now and every few minutes. It does not return.
 func (n *News) Keep(logf func(string, ...any)) {
 	for {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)

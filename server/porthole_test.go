@@ -1241,6 +1241,51 @@ func TestTheNews(t *testing.T) {
 	if err := (&News{Feed: service.URL + "/gone", Client: service.Client()}).Fetch(context.Background()); err == nil {
 		t.Error("a feed that is not there gave no error")
 	}
+	// Only what comes in after the first reading is new, and it is handed
+	// on oldest first.
+	var came []string
+	paper.OnNew = func(headline string) { came = append(came, headline) }
+	if _ = paper.Fetch(context.Background()); len(came) != 0 {
+		t.Errorf("nothing changed, yet new: %q", came)
+	}
+	feeds["/a"] = `<rss><channel><item><title>Ganz neu</title></item><item><title>Auch neu</title></item><item><title>Wetter: Schnee bis ins Flachland</title></item></channel></rss>`
+	if _ = paper.Fetch(context.Background()); !slices.Equal(came, []string{"Auch neu", "Ganz neu"}) {
+		t.Errorf("new headlines: %q", came)
+	}
+	// On the display it stays ten minutes; a waiting letter comes first,
+	// and it can be switched off.
+	clock := newFakeClock()
+	screen := NewScreen(time.UTC, clock.now)
+	store, _ := OpenStore("", Settings{Face: "gold"})
+	inbox, _ := OpenInbox("")
+	page := &Page{Lang: "de", Store: store, Screen: screen, Zone: time.UTC, Inbox: inbox}
+	page.Bulletin("Ganz neu")
+	if described := screen.Describe(); described.Showing != "news" || described.Card["text"] != "Ganz neu" {
+		t.Errorf("the headline is not on the display: %+v", described)
+	}
+	clock.add(bulletinFor - time.Second)
+	screen.Tick()
+	if screen.Describe().Showing != "news" {
+		t.Error("the headline went too early")
+	}
+	clock.add(2 * time.Second)
+	screen.Tick()
+	if screen.Describe().Showing != "clock" {
+		t.Error("the headline outstayed its ten minutes")
+	}
+	_ = inbox.Add("Florian", "Hallo", "x", time.Now())
+	page.ShowPost()
+	page.Bulletin("Noch eine")
+	if screen.Describe().Showing != "letter" {
+		t.Error("a headline pushed a waiting letter aside")
+	}
+	_ = inbox.Read("")
+	page.ShowPost()
+	_, _ = store.Change(func(s *Settings) error { s.NoBulletins = true; return nil })
+	page.Bulletin("Unerwünscht")
+	if screen.Describe().Showing != "clock" {
+		t.Error("a headline showed although they are switched off")
+	}
 	// On the face: with a headline, with a very long one, and with none.
 	old := news
 	defer func() { news = old }()

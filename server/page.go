@@ -84,6 +84,18 @@ func (p *Page) ShowPost() {
 	_ = p.Screen.Show(Card{Kind: "letter", Text: first.Text, From: first.From, More: len(letters) - 1, Lang: p.Lang})
 }
 
+// How long a headline that has just come in is shown.
+const bulletinFor = 10 * time.Minute
+
+// Bulletin shows a headline that has just come in, for a while; unless
+// that is switched off, or a letter is waiting (letters come first).
+func (p *Page) Bulletin(headline string) {
+	if p.Store.Get().NoBulletins || len(p.Inbox.Letters()) > 0 {
+		return
+	}
+	_ = p.Screen.Show(Card{Kind: "news", Text: headline, Lang: p.Lang, TTL: bulletinFor.Seconds()})
+}
+
 // sender tells one sender of letters from another: their address, as the
 // gateway in front of the server reports it.
 func sender(r *http.Request) string {
@@ -264,6 +276,15 @@ func (p *Page) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		p.Apply()
+	case "POST /page/bulletins":
+		on, _ := body["on"].(bool)
+		if _, err := p.Store.Change(func(s *Settings) error { s.NoBulletins = !on; return nil }); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not keep it"})
+			return
+		}
+		if !on && p.Screen.Describe().Showing == "news" {
+			p.Screen.Clear()
+		}
 	case "POST /page/marks":
 		// "#rrggbb", or nothing for each face's own colour.
 		colour := text("colour", 7)
@@ -340,7 +361,7 @@ func (p *Page) state() map[string]any {
 		"title": p.Title, "lang": p.Lang,
 		"face": settings.Face, "faces": p.Faces,
 		"countdown_label": settings.CountdownLabel, "countdown_date": settings.CountdownDate,
-		"place": settings.Place.Name, "marks": settings.Marks, "letters": p.Inbox.Letters(), "inside": true,
+		"place": settings.Place.Name, "marks": settings.Marks, "bulletins": !settings.NoBulletins, "news": news != nil, "letters": p.Inbox.Letters(), "inside": true,
 		"showing": described.Showing, "connected": described.Connected > 0,
 	}
 }

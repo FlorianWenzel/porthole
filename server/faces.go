@@ -241,6 +241,19 @@ func parchmentFace(now time.Time, lit int, lang, note, marks string) string {
 // them a headline from the news (see news.go), a new one every minute. The
 // time is small, in the corner where a paper has its price.
 func paperFace(now time.Time, lit int, lang, note, marks string) string {
+	headline := news.Headline(now)
+	if headline == "" {
+		headline = "No news today."
+		if lang == "de" {
+			headline = "Heute keine Nachrichten."
+		}
+	}
+	return paperPage(now, headline, now.Format("15:04"), lit, lang, marks)
+}
+
+// paperPage prints the paper's front page with a headline, and at its foot
+// the time or whatever else is given.
+func paperPage(now time.Time, headline, foot string, lit int, lang, marks string) string {
 	const paper, ink, grey = "#e9e2cf", "#1d1a16", "#6b6558"
 	var ticks strings.Builder
 	for i := 0; i < 60; i++ {
@@ -256,20 +269,13 @@ func paperFace(now time.Time, lit int, lang, note, marks string) string {
 	for nameSize > 12 && TextWidth(paperName, nameSize, true) > 150 {
 		nameSize -= 0.5
 	}
-	headline := news.Headline(now)
-	if headline == "" {
-		headline = "No news today."
-		if lang == "de" {
-			headline = "Heute keine Nachrichten."
-		}
-	}
 	// Many papers put a word or two before a colon ("Weather: ..."): that
 	// goes above the headline, small, as papers print it.
 	kicker := ""
 	if before, after, found := strings.Cut(headline, ": "); found && len([]rune(before)) <= 28 && len([]rune(after)) >= 12 {
 		kicker, headline = before, after
 	}
-	room, first := 92.0, 86.0
+	room, first := 88.0, 86.0
 	var words strings.Builder
 	if kicker != "" {
 		kickerSize := 11.5
@@ -277,12 +283,12 @@ func paperFace(now time.Time, lit int, lang, note, marks string) string {
 			kickerSize -= 0.5
 		}
 		fmt.Fprintf(&words, `<text x="120" y="97" text-anchor="middle" font-size="%g" font-weight="700" fill="#8f1d1d">%s</text>`, kickerSize, escapeXML(strings.ToUpper(kicker)))
-		room, first = 80, 100
+		room, first = 76, 100
 	}
 	// the headline, as large as fits
 	var lines []string
 	size := 21.0
-	for ; size >= 13; size-- {
+	for ; size >= 12; size-- {
 		width := 172 - (21-size)*1.5
 		lines = wrap(headline, width, size, true, 6)
 		// (a size at which a long word would have to be cut in two is
@@ -291,13 +297,13 @@ func paperFace(now time.Time, lit int, lang, note, marks string) string {
 		for _, word := range strings.Fields(headline) {
 			whole = whole && TextWidth(word, size, true) <= width
 		}
-		if float64(len(lines))*size*1.16 <= room && (whole || size == 13) {
+		if float64(len(lines))*size*1.16 <= room && (whole || size == 12) {
 			break
 		}
 	}
-	if size < 13 {
-		size = 13
-		lines = wrap(headline, 178, size, true, int(room/(13*1.16)))
+	if size < 12 {
+		size = 12
+		lines = wrap(headline, 180, size, true, int(room/(12*1.16)))
 	}
 	top := first + (room-float64(len(lines))*size*1.16)/2 + size*0.85
 	for i, text := range lines {
@@ -309,7 +315,7 @@ func paperFace(now time.Time, lit int, lang, note, marks string) string {
 		fmt.Sprintf(`<text x="120" y="75" text-anchor="middle" font-size="10.5" fill="%s">%s</text>`, grey, escapeXML(strings.ToUpper(weekday(now, lang)+" · "+dayAndMonth(now, lang)))) +
 		words.String() +
 		fmt.Sprintf(`<path d="M56 184 H184" stroke="%s" stroke-width="0.8"/>`, ink) +
-		line(206, 21, ink, now.Format("15:04"), true, false)
+		line(206, 21, ink, foot, true, false)
 	return faceOn(paper, inner)
 }
 

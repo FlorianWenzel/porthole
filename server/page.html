@@ -99,6 +99,12 @@
       <div class="swatches" id="swatches"></div>
     </section>
 
+    <section id="newsSection" hidden>
+      <h2 data-t="newsTitle"></h2>
+      <label style="display:flex;gap:10px;align-items:center;margin:0;color:var(--ink);font:17px Georgia,serif">
+        <input type="checkbox" id="bulletins" style="width:22px;height:22px;margin:0;flex:none"> <span data-t="bulletins"></span></label>
+    </section>
+
     <section id="placeSection" hidden>
       <h2 data-t="place"></h2>
       <p class="note" style="margin:0 0 10px"><span data-t="skyOf"></span> <strong id="placeNow"></strong></p>
@@ -132,7 +138,7 @@
       full: "The letter box is full. Try again later.", slow: "That is a lot of letters. Try again in a while.", failed: "That did not work. Try again.",
       mine: "This is my display", code: "The code", enter: "Open", wrong: "That is not the code.", closed: "Too many tries. Closed for a quarter of an hour.",
       post: "Letters", noPost: "No letters waiting.", read: "Read", readAll: "All read", unsigned: "unsigned",
-      face: "Clock face", marks: "Colour of the seconds", own: "The face's own",
+      newsTitle: "News", bulletins: "Show new headlines for ten minutes as they come in", face: "Clock face", marks: "Colour of the seconds", own: "The face's own",
       place: "Whose sky", skyOf: "The ceiling shows the sky over", search: "Search", nowhere: "No such place found.",
       countdown: "Count down to", until: "What", day: "When", save: "Save", none: "No countdown",
       on: "The display is on.", off: "The display is not connected.", leave: "Leave" },
@@ -141,7 +147,7 @@
       full: "Der Briefkasten ist voll. Versuch es später noch einmal.", slow: "Das sind viele Briefe. Versuch es etwas später noch einmal.", failed: "Das hat nicht geklappt. Bitte noch einmal.",
       mine: "Das ist mein Schnatz", code: "Der Code", enter: "Öffnen", wrong: "Das ist nicht der Code.", closed: "Zu viele Versuche. Für eine Viertelstunde geschlossen.",
       post: "Post", noPost: "Keine Post da.", read: "Gelesen", readAll: "Alles gelesen", unsigned: "ohne Absender",
-      face: "Zifferblatt", marks: "Farbe der Sekunden", own: "Wie das Zifferblatt",
+      newsTitle: "Nachrichten", bulletins: "Neue Schlagzeilen zehn Minuten lang zeigen, wenn sie eintreffen", face: "Zifferblatt", marks: "Farbe der Sekunden", own: "Wie das Zifferblatt",
       place: "Wessen Himmel", skyOf: "Die Decke zeigt den Himmel über", search: "Suchen", nowhere: "Keinen solchen Ort gefunden.",
       countdown: "Countdown", until: "Was", day: "Wann", save: "Speichern", none: "Kein Countdown",
       on: "Der Schnatz ist an.", off: "Der Schnatz ist nicht verbunden.", leave: "Abmelden" },
@@ -238,6 +244,8 @@
       return button;
     }), picker);
 
+    $("newsSection").hidden = !state.news;
+    $("bulletins").checked = state.bulletins;
     $("placeSection").hidden = !state.faces.includes("sky");
     $("placeNow").textContent = state.place;
     if (document.activeElement !== $("label")) $("label").value = state.countdown_label;
@@ -294,6 +302,7 @@
   $("leave").onclick = async () => { await call("/page/logout", {}); showOutside(); };
 
   // inside
+  $("bulletins").onchange = async () => { const r = await call("/page/bulletins", { on: $("bulletins").checked }); if (r.ok) { show(r.answer); refreshGlass(); } };
   $("readAll").onclick = async () => { const r = await call("/page/read", {}); if (r.ok) { show(r.answer); refreshGlass(); } };
   $("placeSearch").onclick = async () => {
     const list = $("places");

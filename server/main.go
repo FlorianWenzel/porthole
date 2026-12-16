@@ -292,13 +292,17 @@ func main() {
 	}
 	if feed := os.Getenv("PORTHOLE_NEWS"); feed != "" {
 		news = &News{Feed: feed, Client: &http.Client{Timeout: 15 * time.Second}}
-		go news.Keep(log.Printf)
 	}
 	weather := NewWeather()
 	screen.SkyNow = weather.Sky
 	page := &Page{Code: os.Getenv("PORTHOLE_PAGE_CODE"), Title: title, Lang: lang, Secret: token, Store: store, Screen: screen, Zone: zone, Weather: weather, Faces: offered, Inbox: inbox}
 	page.Apply()
 	page.ShowPost()
+	if news != nil {
+		// A headline that has just come in is shown for a while.
+		news.OnNew = page.Bulletin
+		go news.Keep(log.Printf)
+	}
 	// Only a face that shows the sky needs the weather.
 	go weather.Keep(func() Place {
 		for store.Get().Face != "sky" {
