@@ -10,6 +10,9 @@ changes it next, person or coding agent.
 |---|---|
 | `server/svg.go`, `text.go`, `colors.go` | The SVG renderer: shapes, paths, strokes, gradients, text, embedded pictures |
 | `server/cards.go` | The ready-made cards, each a function that returns SVG |
+| `server/faces.go` | The clock faces |
+| `server/page.go`, `page.html` | A page for people: letters to the display, clock face, countdown |
+| `server/settings.go` | What the page sets, kept in a file |
 | `server/wire.go` | The messages that carry pixels to the display |
 | `server/screen.go` | What is on the display now; cards that move; the clock; connected displays |
 | `server/mcp.go` | Claude's tools, and the MCP protocol itself |
@@ -93,7 +96,20 @@ The clock is such a programme too: one dot round the rim lights up every
 second. Each minute the server draws the minute's sixty pictures (`clock`
 in `screen.go`; two renders, pieced together) and a display plays the rest
 of the minute by itself, so an idle display causes one small upload a
-minute and nothing else. The face is `clockCard` in `cards.go`.
+minute and nothing else. The faces are in `faces.go`. Whatever a face lights up second by second
+must stay within 5 pixels of `podAt`'s sixty points, because that is how a
+minute is pieced together; a test checks it.
+
+### The page for people
+
+With `PORTHOLE_PAGE_CODE` set, `/` is a small page behind that code, for
+someone who has a display but no Claude: write a letter that shows on it,
+choose the clock face, set a countdown, see what the display shows. Its
+requests are under `/page/`, allowed by a cookie that the code buys; the
+bearer token's doors (`/mcp`, `/api`) stay shut to it. Eight wrong codes
+close the door for a quarter of an hour. `PORTHOLE_LANG=de` makes the page
+and the dates German, `PORTHOLE_TITLE` names it, and `PORTHOLE_DATA` is the
+folder its settings are kept in (without it they last until a restart).
 
 ### The wire format
 

@@ -818,3 +818,153 @@ func TestDisplayAPIAndToolsTogether(t *testing.T) {
 		t.Error("clear did not bring the clock back")
 	}
 }
+
+func TestThePageForPeople(t *testing.T) {
+	zone := time.UTC
+	screen := NewScreen(zone, time.Now)
+	dir := t.TempDir()
+	store, err := OpenStore(dir, Settings{Face: "gold"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := &Page{Code: "4711", Title: "Kerstins Schnatz", Lang: "de", Secret: "secret-token-12345", Store: store, Screen: screen, Zone: zone}
+	page.Apply()
+	web := httptest.NewServer(&server{screen: screen, token: "secret-token-12345", deviceKey: "device-key-123456", page: page, logf: func(string, ...any) {}})
+	defer web.Close()
+	cookie := ""
+	call := func(method, path, body string) (int, string) {
+		t.Helper()
+		request, _ := http.NewRequest(method, web.URL+path, strings.NewReader(body))
+		if method == "POST" {
+			request.Header.Set("Content-Type", "application/json")
+		}
+		if cookie != "" {
+			request.Header.Set("Cookie", cookie)
+		}
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		if set := response.Header.Get("Set-Cookie"); set != "" {
+			cookie = strings.SplitN(set, ";", 2)[0]
+		}
+		data, _ := io.ReadAll(response.Body)
+		return response.StatusCode, string(data)
+	}
+	if code, body := call("GET", "/", ""); code != 200 || !strings.Contains(body, "<title>") {
+		t.Errorf("the page itself got %d", code)
+	}
+	// Nothing without the code, and the code is not to be guessed for long.
+	for _, path := range []string{"/page/state", "/page/screen.png", "/page/face.png?name=gold"} {
+		if code, _ := call("GET", path, ""); code != 401 {
+			t.Errorf("%s without the code got %d", path, code)
+		}
+	}
+	if code, _ := call("POST", "/page/letter", `{"text":"hallo"}`); code != 401 {
+		t.Errorf("a letter without the code got %d", code)
+	}
+	for i := 0; i < wrongCodes; i++ {
+		if code, _ := call("POST", "/page/login", `{"code":"0000"}`); code != 403 {
+			t.Fatalf("wrong code number %d got %d", i+1, code)
+		}
+	}
+	if code, _ := call("POST", "/page/login", `{"code":"4711"}`); code != 429 {
+		t.Errorf("after too many wrong codes the right one got %d", code)
+	}
+	page.closedUntil = time.Time{}
+	if code, body := call("POST", "/page/login", `{"code":"4711"}`); code != 200 || !strings.Contains(body, `"face":"gold"`) || cookie == "" {
+		t.Fatalf("the right code got %d %s", code, body)
+	}
+	// A form on another site cannot post here.
+	request, _ := http.NewRequest("POST", web.URL+"/page/clear", strings.NewReader("x=1"))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	request.Header.Set("Cookie", cookie)
+	if response, _ := http.DefaultClient.Do(request); response.StatusCode != 415 {
+		t.Errorf("a form post got %d", response.StatusCode)
+	}
+
+	if code, _ := call("POST", "/page/letter", `{"text":"Frohe Weihnachten, Schwesterherz!","from":"Florian","minutes":10}`); code != 200 {
+		t.Errorf("a letter got %d", code)
+	}
+	if described := screen.Describe(); described.Showing != "letter" || described.Card["text"] != "Frohe Weihnachten, Schwesterherz!" {
+		t.Errorf("the letter is not on the display: %+v", described)
+	}
+	if code, _ := call("POST", "/page/letter", `{"text":"   "}`); code != 400 {
+		t.Errorf("an empty letter got %d", code)
+	}
+	if code, body := call("GET", "/page/screen.png", ""); code != 200 || !strings.HasPrefix(body, "\x89PNG") {
+		t.Errorf("the picture got %d", code)
+	}
+	if code, _ := call("POST", "/page/clear", `{}`); code != 200 || screen.Describe().Showing != "clock" {
+		t.Error("the clock did not come back")
+	}
+	// The face and the countdown are kept, also over a restart.
+	if code, _ := call("POST", "/page/face", `{"face":"nonsense"}`); code != 400 {
+		t.Errorf("an unknown face got %d", code)
+	}
+	before := screen.frame
+	if code, body := call("POST", "/page/face", `{"face":"parchment"}`); code != 200 || !strings.Contains(body, `"face":"parchment"`) || screen.frame == before {
+		t.Errorf("choosing a face got %d %s", code, body)
+	}
+	if code, _ := call("POST", "/page/countdown", `{"label":"Weihnachten","date":"morgen"}`); code != 400 {
+		t.Errorf("a bad date got %d", code)
+	}
+	if code, _ := call("POST", "/page/countdown", `{"label":"Weihnachten","date":"2026-12-24"}`); code != 200 {
+		t.Errorf("a countdown got %d", code)
+	}
+	again, err := OpenStore(dir, Settings{Face: "gold"})
+	if err != nil || again.Get() != (Settings{Face: "parchment", CountdownLabel: "Weihnachten", CountdownDate: "2026-12-24"}) {
+		t.Errorf("after a restart: %+v %v", again.Get(), err)
+	}
+	// Claude's and the scripts' doors are still shut to the page's cookie.
+	if code, _ := call("GET", "/api/screen", ""); code != 401 {
+		t.Errorf("the API with the page's cookie got %d", code)
+	}
+}
+
+func TestCountdownAndFaces(t *testing.T) {
+	now := time.Date(2026, 12, 16, 20, 0, 0, 0, time.UTC)
+	for _, c := range []struct{ date, lang, want string }{
+		{"2026-12-24", "de", "noch 8 Tage bis Weihnachten"},
+		{"2026-12-17", "de", "noch 1 Tag bis Weihnachten"},
+		{"2026-12-16", "de", "heute: Weihnachten"},
+		{"2026-12-15", "de", ""},
+		{"2026-12-24", "", "8 days to Weihnachten"},
+		{"", "de", ""},
+		{"nonsense", "de", ""},
+	} {
+		if got := countdownNote(Settings{CountdownLabel: "Weihnachten", CountdownDate: c.date}, c.lang, now); got != c.want {
+			t.Errorf("%s in %q: got %q, want %q", c.date, c.lang, got, c.want)
+		}
+	}
+	// Every face draws, lights its marks only inside their boxes (which is
+	// what lets a minute be pieced together), and survives odd input.
+	for _, name := range faceNames {
+		face := faces[name]
+		none := toPixels(render(t, face(now, -1, "de", "<b>&")))
+		all := toPixels(render(t, face(now, 59, "de", "<b>&")))
+		changed := 0
+		for i := range none {
+			if none[i] == all[i] {
+				continue
+			}
+			changed++
+			x, y := i%Side, i/Side
+			near := false
+			for second := 0; second < 60 && !near; second++ {
+				px, py := podAt(second)
+				near = x >= int(px)-5 && x < int(px)+6 && y >= int(py)-5 && y < int(py)+6
+			}
+			if !near {
+				t.Fatalf("face %s: lighting the marks changes the pixel at %d, %d, outside every mark's box", name, x, y)
+			}
+		}
+		if changed < 200 {
+			t.Errorf("face %s: its marks hardly show (%d pixels)", name, changed)
+		}
+	}
+	if _, err := svgFor(Card{Kind: "letter", Text: "Frohe Weihnachten!", From: "<Florian>"}); err != nil {
+		t.Error(err)
+	}
+}

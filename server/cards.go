@@ -10,7 +10,6 @@ import (
 	"math"
 	"strconv"
 	"strings"
-	"time"
 )
 
 // Card is what callers hand in: the tools' arguments and the API's body.
@@ -33,6 +32,8 @@ type Card struct {
 	SVG string `json:"svg,omitempty"`
 	// timer
 	Seconds float64 `json:"seconds,omitempty"`
+	// letter: a message from someone
+	From string `json:"from,omitempty"`
 	// animation
 	Frames []string `json:"frames,omitempty"`
 	FPS    float64  `json:"fps,omitempty"`
@@ -70,7 +71,7 @@ var colours = map[string]string{
 
 var colourNames = []string{"blue", "amber", "green", "red", "grey", "purple", "cyan", "white"}
 
-var kinds = []string{"status", "value", "progress", "text", "svg", "timer", "animation"}
+var kinds = []string{"status", "value", "progress", "text", "letter", "svg", "timer", "animation"}
 
 var xmlEscaper = strings.NewReplacer("<", "&lt;", ">", "&gt;", "&", "&amp;", `"`, "&quot;", "'", "&#39;")
 
@@ -286,28 +287,6 @@ func podAt(second int) (x, y float64) {
 	return 120 + 113*sin, 120 - 113*cos
 }
 
-// clockCard is what the display shows when nobody has anything to say: the
-// hours over the minutes, and round the rim one dot for every second of the
-// minute, which light up one by one like pods becoming ready (here, those
-// up to `lit`). A small helm turns a notch with every minute.
-func clockCard(now time.Time, lit int) string {
-	const kubernetesBlue = "#326ce5"
-	var pods strings.Builder
-	for i := 0; i < 60; i++ {
-		x, y := podAt(i)
-		radius, colour := 2.0, "#1e293b"
-		if i <= lit {
-			radius, colour = 3.2, kubernetesBlue
-		}
-		fmt.Fprintf(&pods, `<circle cx="%.1f" cy="%.1f" r="%g" fill="%s"/>`, x, y, radius, colour)
-	}
-	return page(pods.String() +
-		helmWheel(196, 118, 17, float64(now.Minute())*math.Pi/30, kubernetesBlue) +
-		fmt.Sprintf(`<text x="104" y="112" text-anchor="middle" font-size="88" font-weight="700" fill="%s">%s</text>`, textColour, now.Format("15")) +
-		fmt.Sprintf(`<text x="104" y="188" text-anchor="middle" font-size="88" font-weight="700" fill="%s">%s</text>`, kubernetesBlue, now.Format("04")) +
-		fmt.Sprintf(`<text x="196" y="158" text-anchor="middle" font-size="13" font-family="monospace" fill="#64748b">%s</text>`, strings.ToLower(now.Format("Mon 2"))))
-}
-
 // timerCard is a countdown: a ring that runs down and the time left.
 func timerCard(c Card) string {
 	seconds := int(math.Max(0, math.Ceil(c.left)))
@@ -338,6 +317,41 @@ func timeupCard(c Card) string {
 		textLines(wrap(c.Label, 160, 16, false, 2), 156, 16, dimColour, false, 1.25))
 }
 
+// letterCard is a message from someone: ink on paper under a wax seal.
+func letterCard(c Card) string {
+	const paper, ink, faint = "#ead9b0", "#3d2712", "#7b5a34"
+	inner := `<circle cx="120" cy="120" r="108" fill="none" stroke="#b79d68" stroke-width="1.5"/>` +
+		`<circle cx="120" cy="40" r="15" fill="#8f1d1d"/><circle cx="120" cy="40" r="10.5" fill="none" stroke="#c75252" stroke-width="1.5"/>` +
+		`<path d="M113 40 l5 5 l9 -10" fill="none" stroke="#f1d9d9" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>`
+	from := strings.TrimSpace(c.From)
+	room := 118.0
+	if from != "" {
+		room = 100
+	}
+	// The largest size at which the words fit.
+	sizes := []float64{30, 26, 22, 19, 16, 14}
+	for i, size := range sizes {
+		maxLines := int(room / (size * 1.22))
+		lines := wrap(c.Text, 176, size, true, maxLines+1)
+		if len(lines) <= maxLines || i == len(sizes)-1 {
+			if len(lines) > maxLines {
+				lines = wrap(c.Text, 176, size, true, maxLines)
+			}
+			top := 70 + (room-float64(len(lines))*size*1.22)/2 + size*0.85
+			for j, text := range lines {
+				inner += fmt.Sprintf(`<text x="120" y="%.1f" text-anchor="middle" font-size="%g" font-weight="700" font-style="italic" fill="%s">%s</text>`,
+					top+float64(j)*size*1.22, size, ink, escapeXML(text))
+			}
+			break
+		}
+	}
+	if from != "" {
+		name := wrap(from, 130, 15, false, 1)
+		inner += fmt.Sprintf(`<text x="120" y="200" text-anchor="middle" font-size="15" font-style="italic" fill="%s">— %s</text>`, faint, escapeXML(strings.Join(name, "")))
+	}
+	return faceOn(paper, inner)
+}
+
 // svgFor gives the SVG for a card that stands still. The error is fit to be
 // shown to whoever sent the card.
 func svgFor(c Card) (string, error) {
@@ -362,6 +376,11 @@ func svgFor(c Card) (string, error) {
 			return "", errors.New("text is empty")
 		}
 		return textCard(c), nil
+	case "letter":
+		if strings.TrimSpace(c.Text) == "" {
+			return "", errors.New("text is empty")
+		}
+		return letterCard(c), nil
 	case "svg":
 		if !strings.Contains(c.SVG, "<svg") {
 			return "", errors.New("svg must be an SVG document")

@@ -9,6 +9,12 @@
 //	PORTHOLE_TOKEN      what callers of /mcp and /api must present as a bearer token
 //	PORTHOLE_DEVICE_KEY what a display must present; built into its firmware
 //	PORTHOLE_TIMEZONE   for the clock (default Europe/Berlin)
+//	PORTHOLE_FACE       the clock face to start with (default helm; see faces.go)
+//	PORTHOLE_LANG       "de" for German dates and page; English otherwise
+//	PORTHOLE_PAGE_CODE  if set, a page for people at "/": letters to the
+//	                    display, clock face, countdown, behind this code
+//	PORTHOLE_TITLE      the page's heading (default Porthole)
+//	PORTHOLE_DATA       a folder to keep the page's settings in
 //	PORT                default 8080
 package main
 
@@ -52,6 +58,7 @@ type server struct {
 	screen    *Screen
 	token     string
 	deviceKey string
+	page      *Page // nil: no page for people
 	logf      func(format string, args ...any)
 }
 
@@ -60,6 +67,9 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case route == "GET /healthz":
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		return
+	case s.page != nil && (r.URL.Path == "/" || strings.HasPrefix(r.URL.Path, "/page/")):
+		s.page.ServeHTTP(w, r)
 		return
 	case route == "GET /":
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -222,6 +232,28 @@ func main() {
 		port = "8080"
 	}
 	screen := NewScreen(zone, time.Now)
+	face, lang := os.Getenv("PORTHOLE_FACE"), os.Getenv("PORTHOLE_LANG")
+	if face == "" {
+		face = "helm"
+	}
+	if _, ok := faces[face]; !ok {
+		log.Fatalf("PORTHOLE_FACE: no face called %q; there are %s", face, strings.Join(faceNames, ", "))
+	}
+	store, err := OpenStore(os.Getenv("PORTHOLE_DATA"), Settings{Face: face})
+	if err != nil {
+		log.Fatalf("PORTHOLE_DATA: %v", err)
+	}
+	title := os.Getenv("PORTHOLE_TITLE")
+	if title == "" {
+		title = "Porthole"
+	}
+	page := &Page{Code: os.Getenv("PORTHOLE_PAGE_CODE"), Title: title, Lang: lang, Secret: token, Store: store, Screen: screen, Zone: zone}
+	page.Apply()
+	if page.Code == "" {
+		page = nil
+	} else if len(page.Code) < 4 {
+		log.Fatal("PORTHOLE_PAGE_CODE must have at least 4 characters")
+	}
 	go func() {
 		for range time.Tick(10 * time.Millisecond) {
 			screen.Tick()
@@ -229,7 +261,7 @@ func main() {
 	}()
 	httpServer := &http.Server{
 		Addr:              ":" + port,
-		Handler:           &server{screen: screen, token: token, deviceKey: deviceKey, logf: log.Printf},
+		Handler:           &server{screen: screen, token: token, deviceKey: deviceKey, page: page, logf: log.Printf},
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,

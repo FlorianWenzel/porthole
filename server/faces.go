@@ -1,0 +1,196 @@
+package main
+
+// Clock faces: what the display shows when nobody has anything to say. All
+// of them count the seconds with sixty marks round the rim, which light up
+// one by one; that is what lets a display play a minute by itself (see
+// Screen.clock).
+
+import (
+	"fmt"
+	"math"
+	"strings"
+	"time"
+)
+
+// A Face draws the clock: the time, the marks up to `lit` lit, and
+// optionally a short note under the date (a countdown, say).
+type Face func(now time.Time, lit int, lang, note string) string
+
+var faces = map[string]Face{
+	"helm":      helmFace,
+	"gold":      goldFace,
+	"parchment": parchmentFace,
+	"scarlet":   colourFace("#6d0f14", "#e3b23c", "#f6e7c1"),
+	"emerald":   colourFace("#103d26", "#c9d1d3", "#eef3f0"),
+	"sapphire":  colourFace("#0d1b45", "#c08a4a", "#e9eefb"),
+	"amber":     colourFace("#e9b52c", "#1c1a17", "#1c1a17"),
+}
+
+// The faces in the order they are offered.
+var faceNames = []string{"gold", "parchment", "scarlet", "emerald", "sapphire", "amber", "helm"}
+
+var (
+	weekdaysDE = []string{"Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"}
+	monthsDE   = []string{"Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"}
+)
+
+// weekday and date as they are written in a language ("de", or English).
+func weekday(now time.Time, lang string) string {
+	if lang == "de" {
+		return weekdaysDE[now.Weekday()]
+	}
+	return now.Format("Monday")
+}
+
+func dayAndMonth(now time.Time, lang string) string {
+	if lang == "de" {
+		return fmt.Sprintf("%d. %s", now.Day(), monthsDE[now.Month()-1])
+	}
+	return now.Format("2 January")
+}
+
+// dots draws the sixty marks as dots.
+func dots(lit int, on, off string) string {
+	var b strings.Builder
+	for i := 0; i < 60; i++ {
+		x, y := podAt(i)
+		radius, colour := 2.0, off
+		if i <= lit {
+			radius, colour = 3.2, on
+		}
+		fmt.Fprintf(&b, `<circle cx="%.1f" cy="%.1f" r="%g" fill="%s"/>`, x, y, radius, colour)
+	}
+	return b.String()
+}
+
+func line(y, size float64, fill, text string, bold, italic bool) string {
+	if text == "" {
+		return ""
+	}
+	weight, style := 400, "normal"
+	if bold {
+		weight = 700
+	}
+	if italic {
+		style = "italic"
+	}
+	return fmt.Sprintf(`<text x="120" y="%g" text-anchor="middle" font-size="%g" font-weight="%d" font-style="%s" fill="%s">%s</text>`,
+		y, size, weight, style, fill, escapeXML(text))
+}
+
+// noteLine is the note under the date, as large as fits its width.
+func noteLine(y float64, fill, text string) string {
+	size := 14.0
+	for size > 9 && TextWidth(text, size, false) > 150 {
+		size -= 0.5
+	}
+	return line(y, size, fill, text, false, true)
+}
+
+func faceOn(colour, inner string) string {
+	return fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="0 0 240 240"><rect width="240" height="240" fill="%s"/>%s</svg>`, colour, inner)
+}
+
+// helmFace is the original: hours over minutes, a small helm at the side.
+func helmFace(now time.Time, lit int, lang, note string) string {
+	const blue = "#326ce5"
+	date := strings.ToLower(now.Format("Mon 2"))
+	if lang == "de" {
+		date = strings.ToLower(weekdaysDE[now.Weekday()][:2]) + fmt.Sprintf(" %d", now.Day())
+	}
+	return page(dots(lit, blue, "#1e293b") +
+		helmWheel(196, 118, 17, float64(now.Minute())*math.Pi/30, blue) +
+		fmt.Sprintf(`<text x="104" y="112" text-anchor="middle" font-size="88" font-weight="700" fill="%s">%s</text>`, textColour, now.Format("15")) +
+		fmt.Sprintf(`<text x="104" y="188" text-anchor="middle" font-size="88" font-weight="700" fill="%s">%s</text>`, blue, now.Format("04")) +
+		fmt.Sprintf(`<text x="196" y="158" text-anchor="middle" font-size="13" font-family="monospace" fill="#64748b">%s</text>`, date))
+}
+
+// wingedBall is a small golden ball with a wing on either side.
+func wingedBall(cx, cy, r float64, gold, pale string) string {
+	var b strings.Builder
+	for _, side := range []float64{1, -1} {
+		// three feathers each, the longest on top
+		for i, f := range []struct{ length, drop, width float64 }{{4.2, -0.9, 0.9}, {3.4, 0.1, 0.8}, {2.4, 0.9, 0.7}} {
+			x0, y0 := cx+side*r*0.8, cy-r*0.15+float64(i)*r*0.2
+			x1, y1 := cx+side*r*(0.8+f.length), cy+r*f.drop
+			fmt.Fprintf(&b, `<path d="M%.1f %.1f Q%.1f %.1f %.1f %.1f Q%.1f %.1f %.1f %.1f Z" fill="%s"/>`,
+				x0, y0, (x0+x1)/2, y0-r*(1.5-0.4*float64(i)), x1, y1, (x0+x1)/2, y0+r*f.width*0.4, x0, y0+r*0.35, pale)
+		}
+	}
+	fmt.Fprintf(&b, `<circle cx="%g" cy="%g" r="%g" fill="%s"/>`, cx, cy, r, gold)
+	fmt.Fprintf(&b, `<circle cx="%g" cy="%g" r="%g" fill="none" stroke="#7a5a12" stroke-width="1" opacity="0.6"/>`, cx, cy, r*0.6)
+	fmt.Fprintf(&b, `<circle cx="%g" cy="%g" r="%g" fill="#fff6d0" opacity="0.7"/>`, cx-r*0.35, cy-r*0.35, r*0.22)
+	return b.String()
+}
+
+// goldFace: gold on black, a winged ball above the time.
+func goldFace(now time.Time, lit int, lang, note string) string {
+	const gold, pale, dim = "#e2b33c", "#f3dc9a", "#8f7a45"
+	inner := dots(lit, gold, "#2a2415") +
+		wingedBall(120, 52, 9, gold, pale) +
+		line(134, 64, pale, now.Format("15:04"), true, false) +
+		line(162, 16, dim, weekday(now, lang)+", "+dayAndMonth(now, lang), false, false) +
+		noteLine(186, gold, note)
+	return faceOn("#0c0a06", inner)
+}
+
+// parchmentFace: ink on old paper; the seconds are footprints walking round.
+func parchmentFace(now time.Time, lit int, lang, note string) string {
+	const ink, faint = "#4a2f16", "#d2bd8f"
+	var steps strings.Builder
+	for i := 0; i < 60; i++ {
+		x, y := podAt(i)
+		colour := faint
+		if i <= lit {
+			colour = ink
+		}
+		// a footprint: sole and heel, pointing the way the walk goes, and
+		// left and right foot in turn
+		angle := float64(i)*6 + 90
+		side := 1.4
+		if i%2 == 1 {
+			side = -1.4
+		}
+		fmt.Fprintf(&steps, `<g transform="translate(%.1f %.1f) rotate(%.0f) translate(0 %.1f)" fill="%s"><ellipse cx="1.2" cy="0" rx="2.4" ry="1.5"/><circle cx="-2.6" cy="0" r="1.1"/></g>`,
+			x, y, angle, side, colour)
+	}
+	inner := `<circle cx="120" cy="120" r="101" fill="none" stroke="#b79d68" stroke-width="1.2"/>` +
+		`<circle cx="120" cy="120" r="97" fill="none" stroke="#b79d68" stroke-width="0.6"/>` +
+		steps.String() +
+		line(92, 17, "#7b5a34", weekday(now, lang), false, true) +
+		line(142, 62, ink, now.Format("15:04"), true, true) +
+		line(168, 16, "#7b5a34", dayAndMonth(now, lang), false, true) +
+		noteLine(190, ink, note)
+	return faceOn("#ead9b0", inner)
+}
+
+// colourFace: one strong colour with a second for the marks and the stripes
+// of a scarf; the time in a third.
+func colourFace(main, accent, text string) Face {
+	return func(now time.Time, lit int, lang, note string) string {
+		// the scarf: a band of stripes across the top of the face
+		var scarf strings.Builder
+		for i := 0; i < 5; i++ {
+			if i%2 == 0 {
+				fmt.Fprintf(&scarf, `<rect x="0" y="%d" width="240" height="9" fill="%s" opacity="0.9"/>`, 42+i*9, accent)
+			}
+		}
+		// the unlit marks: the accent, mostly faded into the main colour
+		inner := `<g opacity="0.28">` + dots(-1, accent, accent) + `</g>` + litDots(lit, accent) +
+			scarf.String() +
+			line(146, 68, text, now.Format("15:04"), true, false) +
+			line(174, 16, accent, weekday(now, lang)+", "+dayAndMonth(now, lang), false, false) +
+			noteLine(196, text, note)
+		return faceOn(main, inner)
+	}
+}
+
+// litDots draws only the marks that are lit.
+func litDots(lit int, colour string) string {
+	var b strings.Builder
+	for i := 0; i <= lit && i < 60; i++ {
+		x, y := podAt(i)
+		fmt.Fprintf(&b, `<circle cx="%.1f" cy="%.1f" r="3.2" fill="%s"/>`, x, y, colour)
+	}
+	return b.String()
+}

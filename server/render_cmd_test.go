@@ -43,7 +43,7 @@ func TestCardSheet(t *testing.T) {
 		t.Skip("no file named")
 	}
 	now := time.Date(2026, 11, 29, 14, 0, 0, 0, time.UTC)
-	svgs := []string{clockCard(now, 34)}
+	svgs := []string{helmFace(now, 34, "", "")}
 	for _, card := range []Card{
 		{Kind: "status", State: "working", Title: "Running tests", Detail: "42 of 310 done", step: 1},
 		{Kind: "status", State: "waiting", Title: "Your turn", Detail: "Permission needed to push to main"},
@@ -77,6 +77,44 @@ func TestCardSheet(t *testing.T) {
 			for x := 0; x < Side; x++ {
 				if inside[y*Side+x] {
 					sheet.Set(corner.X+x, corner.Y+y, picture.At(x, y))
+				}
+			}
+		}
+	}
+	file, err := os.Create(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	if err := png.Encode(file, sheet); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Writes all the clock faces side by side to the PNG named in
+// PORTHOLE_FACES. Skipped otherwise.
+func TestFaceSheet(t *testing.T) {
+	out := os.Getenv("PORTHOLE_FACES")
+	if out == "" {
+		t.Skip("no file named")
+	}
+	now := time.Date(2026, 12, 16, 20, 47, 38, 0, time.UTC)
+	const cell = 250
+	sheet := image.NewRGBA(image.Rect(0, 0, len(faceNames)*cell+5, cell+5))
+	draw.Draw(sheet, sheet.Bounds(), image.NewUniform(color.RGBA{0x44, 0x44, 0x44, 255}), image.Point{}, draw.Src)
+	for i, name := range faceNames {
+		note := ""
+		if i < 3 {
+			note = "noch 8 Tage bis Weihnachten"
+		}
+		picture, err := RenderSVG(faces[name](now, 38, "de", note))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for y := 0; y < Side; y++ {
+			for x := 0; x < Side; x++ {
+				if inside[y*Side+x] {
+					sheet.Set(i*cell+5+x, 5+y, picture.At(x, y))
 				}
 			}
 		}

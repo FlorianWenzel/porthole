@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Porthole</title>
+<style>
+  :root { --bg: #14110b; --card: #1f1a11; --line: #3a3120; --ink: #f3e7c6; --dim: #a8986c; --gold: #e2b33c; --bad: #e07a5f; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.45 Georgia, "Times New Roman", serif; }
+  main { max-width: 480px; margin: 0 auto; padding: 20px 16px 48px; }
+  h1 { font-size: 26px; font-weight: normal; font-style: italic; margin: 6px 0 18px; text-align: center; color: var(--gold); }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px; margin-bottom: 16px; }
+  h2 { margin: 0 0 12px; font: 600 13px/1 system-ui, sans-serif; letter-spacing: 0.1em; text-transform: uppercase; color: var(--dim); }
+  .glass { display: block; width: 180px; height: 180px; margin: 0 auto 12px; border-radius: 50%; border: 5px solid #6f5620; background: #000; }
+  .status { text-align: center; color: var(--dim); font-size: 15px; margin: 0; }
+  label { display: block; font: 15px system-ui, sans-serif; color: var(--dim); margin: 0 0 6px; }
+  input, textarea, select { width: 100%; font: 17px Georgia, serif; color: var(--ink); background: #120f09; border: 1px solid var(--line); border-radius: 10px; padding: 11px; margin-bottom: 12px; }
+  textarea { min-height: 84px; resize: vertical; }
+  input:focus, textarea:focus, select:focus, button:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
+  .row { display: flex; gap: 10px; }
+  .row > * { flex: 1; }
+  button { font: 600 16px system-ui, sans-serif; border-radius: 12px; padding: 13px; border: 1px solid var(--line); background: #2a2315; color: var(--ink); width: 100%; }
+  button.main { background: var(--gold); border-color: var(--gold); color: #241b05; }
+  button:disabled { opacity: 0.5; }
+  .faces { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .faces button { padding: 0; border: 0; background: none; border-radius: 50%; aspect-ratio: 1; }
+  .faces img { display: block; width: 100%; border-radius: 50%; border: 3px solid var(--line); }
+  .faces button[aria-pressed="true"] img { border-color: var(--gold); box-shadow: 0 0 0 2px var(--gold); }
+  .note { color: var(--dim); font-size: 15px; margin: 8px 0 0; }
+  .problem { color: var(--bad); font: 15px system-ui, sans-serif; margin: 8px 0 0; }
+  .count { float: right; font: 13px system-ui, sans-serif; color: var(--dim); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title">Porthole</h1>
+
+  <section id="door" hidden>
+    <h2 data-t="code"></h2>
+    <input id="code" type="password" inputmode="numeric" autocomplete="off" maxlength="64">
+    <button class="main" id="enter" data-t="enter"></button>
+    <p class="problem" id="doorProblem" hidden></p>
+  </section>
+
+  <div id="inside" hidden>
+    <section>
+      <img class="glass" id="glass" alt="">
+      <p class="status" id="status"></p>
+    </section>
+
+    <section>
+      <h2 data-t="letter"></h2>
+      <label for="text"><span data-t="words"></span> <span class="count" id="count">0/140</span></label>
+      <textarea id="text" maxlength="140"></textarea>
+      <div class="row">
+        <div><label for="from" data-t="from"></label><input id="from" maxlength="24" autocomplete="given-name"></div>
+        <div><label for="minutes" data-t="stays"></label>
+          <select id="minutes"><option value="10">10 min</option><option value="30" selected>30 min</option><option value="120">2 h</option><option value="480">8 h</option></select></div>
+      </div>
+      <button class="main" id="send" data-t="send"></button>
+      <p class="problem" id="letterProblem" hidden></p>
+      <p class="note" id="sent" hidden></p>
+    </section>
+
+    <section>
+      <h2 data-t="face"></h2>
+      <div class="faces" id="faces"></div>
+    </section>
+
+    <section>
+      <h2 data-t="countdown"></h2>
+      <div class="row">
+        <div><label for="label" data-t="until"></label><input id="label" maxlength="20"></div>
+        <div><label for="date" data-t="day"></label><input id="date" type="date"></div>
+      </div>
+      <div class="row">
+        <button id="saveCountdown" data-t="save"></button>
+        <button id="noCountdown" data-t="none"></button>
+      </div>
+    </section>
+
+    <section>
+      <button id="clear" data-t="clock"></button>
+    </section>
+  </div>
+</main>
+<script>
+(() => {
+  const words = {
+    en: { code: "The code", enter: "Open", wrong: "That is not the code.", closed: "Too many tries. Closed for a quarter of an hour.",
+      letter: "Send a letter", words: "Your words", from: "From", stays: "Stays for", send: "Send", sent: "Delivered.",
+      empty: "Write something first.", face: "Clock face", countdown: "Count down to", until: "What", day: "When",
+      save: "Save", none: "No countdown", clock: "Show the clock", on: "The display is on.", off: "The display is not connected.",
+      failed: "That did not work. Try again." },
+    de: { code: "Der Code", enter: "Öffnen", wrong: "Das ist nicht der Code.", closed: "Zu viele Versuche. Für eine Viertelstunde geschlossen.",
+      letter: "Eulenpost", words: "Deine Worte", from: "Von", stays: "Bleibt für", send: "Abschicken", sent: "Zugestellt.",
+      empty: "Schreib erst etwas.", face: "Zifferblatt", countdown: "Countdown", until: "Was", day: "Wann",
+      save: "Speichern", none: "Kein Countdown", clock: "Uhr zeigen", on: "Der Schnatz ist an.", off: "Der Schnatz ist nicht verbunden.",
+      failed: "Das hat nicht geklappt. Bitte noch einmal." },
+  };
+  const $ = (id) => document.getElementById(id);
+  let t = words.en;
+  let state = null;
+
+  function speak(lang, title) {
+    t = words[lang] || words.en;
+    document.documentElement.lang = lang || "en";
+    for (const node of document.querySelectorAll("[data-t]")) node.textContent = t[node.dataset.t];
+    if (title) { $("title").textContent = title; document.title = title; }
+  }
+
+  async function call(path, body) {
+    const response = await fetch(path, body === undefined ? {} : {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const answer = await response.json().catch(() => ({}));
+    return { ok: response.ok, status: response.status, answer };
+  }
+
+  function refreshGlass() { $("glass").src = "/page/screen.png?" + Date.now(); }
+
+  function show(next) {
+    state = next;
+    speak(state.lang, state.title);
+    $("door").hidden = true;
+    $("inside").hidden = false;
+    $("status").textContent = state.connected ? t.on : t.off;
+    if (document.activeElement !== $("label")) $("label").value = state.countdown_label;
+    if (document.activeElement !== $("date")) $("date").value = state.countdown_date;
+    const faces = $("faces");
+    if (faces.childElementCount !== state.faces.length) {
+      faces.replaceChildren(...state.faces.map((name) => {
+        const button = document.createElement("button");
+        button.dataset.face = name;
+        button.title = name;
+        const picture = document.createElement("img");
+        picture.src = "/page/face.png?name=" + encodeURIComponent(name);
+        picture.alt = name;
+        button.append(picture);
+        button.onclick = async () => { const r = await call("/page/face", { face: name }); if (r.ok) { show(r.answer); refreshGlass(); } };
+        return button;
+      }));
+    }
+    for (const button of faces.children) button.setAttribute("aria-pressed", String(button.dataset.face === state.face));
+  }
+
+  async function load() {
+    const r = await call("/page/state");
+    if (r.ok) { show(r.answer); refreshGlass(); return; }
+    speak(r.answer.lang, r.answer.title);
+    $("door").hidden = false;
+    $("inside").hidden = true;
+  }
+
+  $("enter").onclick = async () => {
+    const problem = $("doorProblem");
+    problem.hidden = true;
+    const r = await call("/page/login", { code: $("code").value });
+    if (r.ok) { show(r.answer); refreshGlass(); return; }
+    problem.textContent = r.status === 429 ? t.closed : t.wrong;
+    problem.hidden = false;
+  };
+  $("code").onkeydown = (event) => { if (event.key === "Enter") $("enter").click(); };
+
+  $("text").oninput = () => { $("count").textContent = $("text").value.length + "/140"; };
+  try { $("from").value = localStorage.getItem("from") || ""; } catch {}
+
+  $("send").onclick = async () => {
+    const problem = $("letterProblem");
+    problem.hidden = true; $("sent").hidden = true;
+    const text = $("text").value.trim();
+    if (!text) { problem.textContent = t.empty; problem.hidden = false; return; }
+    $("send").disabled = true;
+    try { localStorage.setItem("from", $("from").value); } catch {}
+    const r = await call("/page/letter", { text, from: $("from").value, minutes: Number($("minutes").value) }).catch(() => ({ ok: false }));
+    $("send").disabled = false;
+    if (!r.ok) { problem.textContent = t.failed; problem.hidden = false; return; }
+    $("text").value = ""; $("count").textContent = "0/140";
+    $("sent").textContent = t.sent; $("sent").hidden = false;
+    show(r.answer); refreshGlass();
+  };
+
+  $("saveCountdown").onclick = async () => { const r = await call("/page/countdown", { label: $("label").value, date: $("date").value }); if (r.ok) { show(r.answer); refreshGlass(); } };
+  $("noCountdown").onclick = async () => { const r = await call("/page/countdown", { label: "", date: "" }); if (r.ok) { $("label").value = ""; $("date").value = ""; show(r.answer); refreshGlass(); } };
+  $("clear").onclick = async () => { const r = await call("/page/clear", {}); if (r.ok) { show(r.answer); refreshGlass(); } };
+
+  setInterval(() => { if (state && !document.hidden) { refreshGlass(); call("/page/state").then((r) => { if (r.ok) show(r.answer); }); } }, 5000);
+  load();
+})();
+</script>
+</body>
+</html>

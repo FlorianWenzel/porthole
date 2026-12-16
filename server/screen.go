@@ -104,9 +104,14 @@ type Screen struct {
 	drawnAt  time.Time
 	frame    *Frame
 	minute   int // the minute the clock shows
-	motions  uint64
-	onceKey  string
-	onceWas  *Frame
+	// How the clock looks: which face, in which language, and a short
+	// line under the date, if any. Change them with SetClock.
+	Face    string
+	Lang    string
+	Note    func(now time.Time) string
+	motions uint64
+	onceKey string
+	onceWas *Frame
 }
 
 func NewScreen(zone *time.Location, now func() time.Time) *Screen {
@@ -254,6 +259,17 @@ func (s *Screen) once(key string, svg func() string) *Frame {
 	return s.onceWas
 }
 
+// SetClock changes how the clock looks; it shows at once if the clock is
+// what is showing.
+func (s *Screen) SetClock(face, lang string, note func(now time.Time) string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Face, s.Lang, s.Note = face, lang, note
+	if s.card == nil {
+		s.clock()
+	}
+}
+
 // Clear brings the clock back.
 func (s *Screen) Clear() {
 	s.mu.Lock()
@@ -275,7 +291,15 @@ func (s *Screen) clock() {
 	start := now.Add(-time.Duration(now.Second())*time.Second - time.Duration(now.Nanosecond()))
 	// Two pictures are drawn, with no dot lit and with all of them; the
 	// sixty of the minute are pieced together from the two.
-	none, all := mustDraw(clockCard(start, -1)).picture, mustDraw(clockCard(start, 59)).picture
+	face, ok := faces[s.Face]
+	if !ok {
+		face = helmFace
+	}
+	note := ""
+	if s.Note != nil {
+		note = s.Note(now)
+	}
+	none, all := mustDraw(face(start, -1, s.Lang, note)).picture, mustDraw(face(start, 59, s.Lang, note)).picture
 	var seconds [60]*Frame
 	picture := none
 	for i := range seconds {

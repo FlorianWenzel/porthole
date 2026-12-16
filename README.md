@@ -35,6 +35,9 @@ cards need no new firmware.
 - `firmware/` is Rust without an operating system: Wi-Fi with a setup
   hotspot, an encrypted WebSocket, and a painter.
 - `cad/` is the helm as a Python script, with the printable files.
+- The server can also offer a small page for people, behind a code: send a
+  letter to the display, choose one of several clock faces, set a
+  countdown. That makes a display a present for someone who has no Claude.
 - `claude/` is how to connect Claude: the MCP command, lines for your
   `CLAUDE.md` that make Claude use the display unasked, and a hook script
   that shows what a Claude Code session is doing.
