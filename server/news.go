@@ -111,6 +111,8 @@ func (n *News) Fetch(ctx context.Context) error {
 // Not news: what feeds carry besides.
 var notNews = []string{"podcast", "newsletter", "news-überblick", "newsblog", "liveblog", "live:", "quiz", "rätsel", "video:", "sz plus", "anzeige"}
 
+var programmes = []string{"tagesschau", "tagesthemen", "nachtmagazin", "mittagsmagazin", "morgenmagazin", "heute journal", "wetter deutschland"}
+
 func (n *News) read(ctx context.Context, address string) ([]string, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
@@ -143,8 +145,16 @@ titles:
 		if title == "" {
 			continue
 		}
+		lower := strings.ToLower(title)
 		for _, word := range notNews {
-			if strings.Contains(strings.ToLower(title), word) {
+			if strings.Contains(lower, word) {
+				continue titles
+			}
+		}
+		// A broadcaster's feed also lists its programmes ("tagesschau
+		// 20:00 Uhr"): those begin with the programme's name.
+		for _, programme := range programmes {
+			if strings.HasPrefix(lower, programme) {
 				continue titles
 			}
 		}

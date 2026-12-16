@@ -1212,7 +1212,7 @@ func TestBadges(t *testing.T) {
 
 func TestTheNews(t *testing.T) {
 	feeds := map[string]string{
-		"/a": `<rss><channel><item><title>Wetter: Schnee bis ins Flachland</title></item><item><title>Podcast: Auf den Punkt</title></item><item><title> Zweite   Meldung </title></item></channel></rss>`,
+		"/a": `<rss><channel><item><title>Wetter: Schnee bis ins Flachland</title></item><item><title>Podcast: Auf den Punkt</title></item><item><title>tagesschau 20:00 Uhr</title></item><item><title>tagesthemen</title></item><item><title> Zweite   Meldung </title></item></channel></rss>`,
 		"/b": `<feed><entry><title>Aus dem anderen Blatt</title></entry><entry><title>Wetter: Schnee bis ins Flachland</title></entry></feed>`,
 	}
 	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
