@@ -26,8 +26,14 @@ var faces = map[string]Face{
 	"amber":     colourFace("#e9b52c", "#1c1a17", "#1c1a17"),
 }
 
-// The faces in the order they are offered.
-var faceNames = []string{"gold", "parchment", "scarlet", "emerald", "sapphire", "amber", "helm"}
+// The faces in the order they are offered. "sky", the enchanted ceiling, is
+// one too, but drawn differently: see sky.go.
+var faceNames = []string{"sky", "gold", "parchment", "scarlet", "emerald", "sapphire", "amber", "helm"}
+
+func validFace(name string) bool {
+	_, ok := faces[name]
+	return ok || name == "sky"
+}
 
 var (
 	weekdaysDE = []string{"Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"}

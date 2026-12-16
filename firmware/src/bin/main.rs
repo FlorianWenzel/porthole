@@ -121,8 +121,9 @@ fn draw_setup(display: &mut impl DrawTarget<Color = Rgb565>) {
         let _ = display.fill_contiguous(&area, colours);
     }
     let text = MonoTextStyle::new(&FONT_10X20, Rgb565::BLACK);
-    let name = format!("Wi-Fi: {}", net::HOTSPOT_NAME);
-    let password = format!("Key: {}", net::HOTSPOT_PASSWORD);
+    let (wifi, key) = if net::GERMAN { ("WLAN", "PW") } else { ("Wi-Fi", "Key") };
+    let name = format!("{wifi}: {}", net::HOTSPOT_NAME);
+    let password = format!("{key}: {}", net::HOTSPOT_PASSWORD);
     let _ = Text::with_alignment(&name, Point::new(120, 46), text, Alignment::Center).draw(display);
     let _ = Text::with_alignment(&password, Point::new(120, 208), text, Alignment::Center).draw(display);
 }
@@ -342,8 +343,14 @@ async fn main(spawner: Spawner) -> ! {
                 // The server sends the whole picture after connecting.
                 Notice::None => {}
                 Notice::Setup => draw_setup(&mut display),
-                Notice::Joining => draw_lines(&mut display, &[("porthole", Rgb565::WHITE), ("joining Wi-Fi", DIM)]),
-                Notice::Offline => draw_lines(&mut display, &[("porthole", Rgb565::WHITE), ("no connection", DIM)]),
+                Notice::Joining => {
+                    let what = if net::GERMAN { "verbinde mit WLAN" } else { "joining Wi-Fi" };
+                    draw_lines(&mut display, &[(net::NAME, Rgb565::WHITE), (what, DIM)]);
+                }
+                Notice::Offline => {
+                    let what = if net::GERMAN { "keine Verbindung" } else { "no connection" };
+                    draw_lines(&mut display, &[(net::NAME, Rgb565::WHITE), (what, DIM)]);
+                }
             }
         }
 

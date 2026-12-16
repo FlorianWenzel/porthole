@@ -66,10 +66,28 @@ const FIRMWARE: &str = "3";
 pub const PROGRAMME_ROOM: usize = 96_000;
 
 /// The display's own hotspot, opened when it can't join a Wi-Fi network.
-pub const HOTSPOT_NAME: &str = "Porthole";
-pub const HOTSPOT_PASSWORD: &str = "ahoyahoy";
+/// What the display is called: the name of its hotspot and on its setup
+/// page. `PORTHOLE_NAME=Snitch` at build time gives it another.
+pub const NAME: &str = match option_env!("PORTHOLE_NAME") {
+    Some(name) => name,
+    None => "Porthole",
+};
+pub const HOTSPOT_NAME: &str = NAME;
+/// At least eight characters. `PORTHOLE_HOTSPOT_PASSWORD` at build time.
+pub const HOTSPOT_PASSWORD: &str = match option_env!("PORTHOLE_HOTSPOT_PASSWORD") {
+    Some(password) => password,
+    None => "ahoyahoy",
+};
+/// `PORTHOLE_LANG=de` at build time makes the setup page and the display's
+/// own notices German.
+pub const GERMAN: bool = matches!(option_env!("PORTHOLE_LANG"), Some(lang) if lang.as_bytes()[0] == b'd');
 
-const SETUP_PAGE: &str = include_str!("../web/setup.html");
+/// The setup page; "{{NAME}}" in it stands for the display's name.
+const SETUP_PAGE: &str = if GERMAN {
+    include_str!("../web/setup.de.html")
+} else {
+    include_str!("../web/setup.html")
+};
 
 /// How long to keep trying the saved network after power-up before opening
 /// the hotspot.
@@ -448,7 +466,7 @@ async fn answer_request(
                 "200 OK",
                 "text/html; charset=utf-8",
                 "",
-                SETUP_PAGE.as_bytes(),
+                SETUP_PAGE.replace("{{NAME}}", NAME).as_bytes(),
             )
             .await
         }

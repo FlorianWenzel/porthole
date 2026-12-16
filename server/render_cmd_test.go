@@ -128,3 +128,54 @@ func TestFaceSheet(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Writes the enchanted ceiling under several skies to the PNG named in
+// PORTHOLE_SKIES. Skipped otherwise.
+func TestSkySheet(t *testing.T) {
+	out := os.Getenv("PORTHOLE_SKIES")
+	if out == "" {
+		t.Skip("no file named")
+	}
+	at := func(hour, minute int) time.Time { return time.Date(2026, 12, 24, hour, minute, 0, 0, time.UTC) }
+	rise, set := at(8, 0), at(16, 25)
+	skies := []struct {
+		now time.Time
+		sky Sky
+	}{
+		{at(22, 30), Sky{Known: true, Code: 0, Temperature: -3, Clouds: 0.05, Sunrise: rise, Sunset: set}},
+		{at(12, 10), Sky{Known: true, Code: 1, Day: true, Temperature: 4, Clouds: 0.2, Sunrise: rise, Sunset: set}},
+		{at(16, 20), Sky{Known: true, Code: 2, Day: true, Temperature: 2, Clouds: 0.35, Sunrise: rise, Sunset: set}},
+		{at(14, 0), Sky{Known: true, Code: 3, Day: true, Temperature: 6, Clouds: 1, Sunrise: rise, Sunset: set}},
+		{at(19, 45), Sky{Known: true, Code: 63, Temperature: 5, Clouds: 0.95, Sunrise: rise, Sunset: set}},
+		{at(10, 30), Sky{Known: true, Code: 73, Day: true, Temperature: -1, Clouds: 0.9, Sunrise: rise, Sunset: set}},
+		{at(23, 5), Sky{Known: true, Code: 71, Temperature: -4, Clouds: 0.6, Sunrise: rise, Sunset: set}},
+		{at(18, 0), Sky{Known: true, Code: 95, Temperature: 11, Clouds: 1, Sunrise: rise, Sunset: set}},
+	}
+	const cell = 250
+	sheet := image.NewRGBA(image.Rect(0, 0, 4*cell+5, 2*cell+5))
+	draw.Draw(sheet, sheet.Bounds(), image.NewUniform(color.RGBA{0x44, 0x44, 0x44, 255}), image.Point{}, draw.Src)
+	for i, s := range skies {
+		pictures := skyPictures(s.now, s.sky, "de", "")
+		frames := make([]*Frame, len(pictures))
+		for k, svg := range pictures {
+			frames[k] = mustDraw(svg)
+		}
+		t.Logf("sky %d: a loop of %d bytes", i, len(newProgramme(frames, time.Second/skyFPS, true).steps))
+		picture := frames[3].picture
+		for y := 0; y < Side; y++ {
+			for x := 0; x < Side; x++ {
+				if inside[y*Side+x] {
+					sheet.Set(i%4*cell+5+x, i/4*cell+5+y, picture.At(x, y))
+				}
+			}
+		}
+	}
+	file, err := os.Create(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	if err := png.Encode(file, sheet); err != nil {
+		t.Fatal(err)
+	}
+}

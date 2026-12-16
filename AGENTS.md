@@ -11,6 +11,7 @@ changes it next, person or coding agent.
 | `server/svg.go`, `text.go`, `colors.go` | The SVG renderer: shapes, paths, strokes, gradients, text, embedded pictures |
 | `server/cards.go` | The ready-made cards, each a function that returns SVG |
 | `server/faces.go` | The clock faces |
+| `server/sky.go`, `weather.go` | The enchanted ceiling: a face that shows the sky over a place, and where its weather comes from |
 | `server/page.go`, `page.html` | A page for people: letters to the display, clock face, countdown |
 | `server/settings.go` | What the page sets, kept in a file |
 | `server/wire.go` | The messages that carry pixels to the display |
@@ -99,6 +100,17 @@ of the minute by itself, so an idle display causes one small upload a
 minute and nothing else. The faces are in `faces.go`. Whatever a face lights up second by second
 must stay within 5 pixels of `podAt`'s sixty points, because that is how a
 minute is pieced together; a test checks it.
+
+### The enchanted ceiling
+
+The face called `sky` shows the sky over the place set on the page as it is
+now: stars and the moon in its phase, the sun, clouds, rain, snow, a few
+floating candles, the time and the temperature. `weather.go` asks
+open-meteo.com every ten minutes (free, no account; the only thing the
+server ever fetches). Unlike the other faces it is a loop of twelve
+pictures that the display plays by itself, drawn anew each minute; it
+counts no seconds. Keep what moves small and far apart: a loop must stay
+well under the display's 96 kB, and a test checks every kind of weather.
 
 ### The page for people
 

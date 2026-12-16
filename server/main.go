@@ -236,10 +236,10 @@ func main() {
 	if face == "" {
 		face = "helm"
 	}
-	if _, ok := faces[face]; !ok {
+	if !validFace(face) {
 		log.Fatalf("PORTHOLE_FACE: no face called %q; there are %s", face, strings.Join(faceNames, ", "))
 	}
-	store, err := OpenStore(os.Getenv("PORTHOLE_DATA"), Settings{Face: face})
+	store, err := OpenStore(os.Getenv("PORTHOLE_DATA"), Settings{Face: face, Place: Place{Name: "München", Lat: 48.137, Lon: 11.575}})
 	if err != nil {
 		log.Fatalf("PORTHOLE_DATA: %v", err)
 	}
@@ -247,8 +247,17 @@ func main() {
 	if title == "" {
 		title = "Porthole"
 	}
-	page := &Page{Code: os.Getenv("PORTHOLE_PAGE_CODE"), Title: title, Lang: lang, Secret: token, Store: store, Screen: screen, Zone: zone}
+	weather := NewWeather()
+	screen.SkyNow = weather.Sky
+	page := &Page{Code: os.Getenv("PORTHOLE_PAGE_CODE"), Title: title, Lang: lang, Secret: token, Store: store, Screen: screen, Zone: zone, Weather: weather}
 	page.Apply()
+	// Only a face that shows the sky needs the weather.
+	go weather.Keep(func() Place {
+		for store.Get().Face != "sky" {
+			time.Sleep(5 * time.Second)
+		}
+		return store.Get().Place
+	}, log.Printf, screen.Refresh)
 	if page.Code == "" {
 		page = nil
 	} else if len(page.Code) < 4 {

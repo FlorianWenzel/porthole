@@ -36,6 +36,8 @@ type Page struct {
 	Store  *Store
 	Screen *Screen
 	Zone   *time.Location
+	// Where the weather comes from; nil: none.
+	Weather *Weather
 
 	mu          sync.Mutex
 	wrong       int
@@ -134,13 +136,23 @@ func (p *Page) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(p.Screen.Picture())
 		return
 	case "GET /page/face.png":
-		face, ok := faces[r.URL.Query().Get("name")]
-		if !ok {
+		name := r.URL.Query().Get("name")
+		if !validFace(name) {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such face"})
 			return
 		}
 		now := time.Now().In(p.Zone)
-		frame, err := drawFrame(face(now, now.Second(), p.Lang, ""))
+		var svg string
+		if name == "sky" {
+			sky := Sky{}
+			if p.Weather != nil {
+				sky = p.Weather.Sky()
+			}
+			svg = skyPictures(now, sky, p.Lang, "")[0]
+		} else {
+			svg = faces[name](now, now.Second(), p.Lang, "")
+		}
+		frame, err := drawFrame(svg)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not draw"})
 			return
@@ -163,7 +175,7 @@ func (p *Page) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.Screen.Clear()
 	case "POST /page/face":
 		name := text("face", 32)
-		if _, ok := faces[name]; !ok {
+		if !validFace(name) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "no such face"})
 			return
 		}
@@ -172,6 +184,31 @@ func (p *Page) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		p.Apply()
+	case "GET /page/places":
+		query := strings.TrimSpace(r.URL.Query().Get("q"))
+		if p.Weather == nil || len(query) < 2 || len(query) > 60 {
+			writeJSON(w, http.StatusOK, map[string]any{"places": []Place{}})
+			return
+		}
+		places, err := p.Weather.Places(r.Context(), query, p.Lang)
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "the search did not answer"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"places": places})
+		return
+	case "POST /page/place":
+		lat, okLat := body["lat"].(float64)
+		lon, okLon := body["lon"].(float64)
+		place := Place{Name: text("name", 40), Lat: lat, Lon: lon}
+		if !okLat || !okLon || place.Name == "" || lat < -90 || lat > 90 || lon < -180 || lon > 180 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "not a place"})
+			return
+		}
+		if _, err := p.Store.Change(func(s *Settings) error { s.Place = place; return nil }); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not keep it"})
+			return
+		}
 	case "POST /page/countdown":
 		label, date := text("label", 20), text("date", 10)
 		if date != "" {
@@ -198,6 +235,7 @@ func (p *Page) state() map[string]any {
 		"title": p.Title, "lang": p.Lang,
 		"face": settings.Face, "faces": faceNames,
 		"countdown_label": settings.CountdownLabel, "countdown_date": settings.CountdownDate,
+		"place":   settings.Place.Name,
 		"showing": described.Showing, "connected": described.Connected > 0,
 	}
 }

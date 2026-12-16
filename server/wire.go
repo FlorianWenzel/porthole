@@ -103,52 +103,38 @@ func piece(pixels []uint16, x0, x1, yFrom, yTo int, runs []byte) []byte {
 // update gives the messages that turn a display showing `shown` (nil:
 // unknown, send everything) into one showing `wanted`. Where `unknown` is
 // set, what the display shows is not known either.
+//
+// What differs is cut into rectangles with nothing unchanged running
+// through them: several small things that move, far apart, cost only
+// themselves and not what lies between them.
 func update(shown, wanted []uint16, unknown []bool) [][]byte {
 	var messages [][]byte
-	differs := func(row int) bool {
-		if shown == nil {
-			return true
-		}
-		for i := row * Side; i < (row+1)*Side; i++ {
-			if shown[i] != wanted[i] || (unknown != nil && unknown[i]) {
+	differs := func(x, y int) bool {
+		i := y*Side + x
+		return shown == nil || shown[i] != wanted[i] || (unknown != nil && unknown[i])
+	}
+	rowDiffers := func(y, x0, x1 int) bool {
+		for x := x0; x <= x1; x++ {
+			if differs(x, y) {
 				return true
 			}
 		}
 		return false
 	}
-	for y := 0; y < Side; {
-		if !differs(y) {
-			y++
-			continue
-		}
-		// The next band of rows that differ...
-		end := y
-		for end+1 < Side && differs(end+1) {
-			end++
-		}
-		// ...and the columns within which they do.
-		x0, x1 := 0, Side-1
-		if shown != nil {
-			column := func(x int) bool {
-				for row := y; row <= end; row++ {
-					if i := row*Side + x; shown[i] != wanted[i] || (unknown != nil && unknown[i]) {
-						return true
-					}
-				}
-				return false
-			}
-			for !column(x0) {
-				x0++
-			}
-			for !column(x1) {
-				x1--
+	columnDiffers := func(x, y0, y1 int) bool {
+		for y := y0; y <= y1; y++ {
+			if differs(x, y) {
+				return true
 			}
 		}
-		// Cut the band into messages of as many rows as fit.
+		return false
+	}
+	// emit sends one rectangle, in messages of as many rows as fit.
+	emit := func(x0, y0, x1, y1 int) {
 		rawRow := (x1 - x0 + 1) * 2
-		from := y
+		from := y0
 		var runs []byte
-		for row := y; row <= end; row++ {
+		for row := y0; row <= y1; row++ {
 			before := len(runs)
 			runs = rowRuns(wanted, row, x0, x1, runs)
 			size := min(len(runs), (row-from+1)*rawRow)
@@ -158,8 +144,60 @@ func update(shown, wanted []uint16, unknown []bool) [][]byte {
 				from = row
 			}
 		}
-		messages = append(messages, piece(wanted, x0, x1, from, end, runs))
-		y = end + 1
+		messages = append(messages, piece(wanted, x0, x1, from, y1, runs))
+	}
+	// A gap of unchanged rows or columns this wide is worth a cut: less
+	// costs more in new headers than it saves.
+	const gap = 3
+	var cut func(x0, y0, x1, y1 int)
+	cut = func(x0, y0, x1, y1 int) {
+		// Shrink to what differs.
+		for y0 <= y1 && !rowDiffers(y0, x0, x1) {
+			y0++
+		}
+		for y1 >= y0 && !rowDiffers(y1, x0, x1) {
+			y1--
+		}
+		if y0 > y1 {
+			return
+		}
+		for !columnDiffers(x0, y0, y1) {
+			x0++
+		}
+		for !columnDiffers(x1, y0, y1) {
+			x1--
+		}
+		// Cut along the first run of unchanged rows, or else columns.
+		for y := y0; y <= y1; y++ {
+			end := y
+			for end <= y1 && !rowDiffers(end, x0, x1) {
+				end++
+			}
+			if end-y >= gap {
+				cut(x0, y0, x1, y-1)
+				cut(x0, end, x1, y1)
+				return
+			}
+			y = max(y, end-1)
+		}
+		for x := x0; x <= x1; x++ {
+			end := x
+			for end <= x1 && !columnDiffers(end, y0, y1) {
+				end++
+			}
+			if end-x >= gap {
+				cut(x0, y0, x-1, y1)
+				cut(end, y0, x1, y1)
+				return
+			}
+			x = max(x, end-1)
+		}
+		emit(x0, y0, x1, y1)
+	}
+	if shown == nil {
+		emit(0, 0, Side-1, Side-1)
+	} else {
+		cut(0, 0, Side-1, Side-1)
 	}
 	return messages
 }

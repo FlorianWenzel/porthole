@@ -106,9 +106,12 @@ type Screen struct {
 	minute   int // the minute the clock shows
 	// How the clock looks: which face, in which language, and a short
 	// line under the date, if any. Change them with SetClock.
-	Face    string
-	Lang    string
-	Note    func(now time.Time) string
+	Face string
+	Lang string
+	Note func(now time.Time) string
+	// The weather, for the face that shows it.
+	SkyNow func() Sky
+
 	motions uint64
 	onceKey string
 	onceWas *Frame
@@ -259,6 +262,16 @@ func (s *Screen) once(key string, svg func() string) *Frame {
 	return s.onceWas
 }
 
+// Refresh draws the clock again if it is what is showing: the weather has
+// changed, say.
+func (s *Screen) Refresh() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.card == nil {
+		s.clock()
+	}
+}
+
 // SetClock changes how the clock looks; it shows at once if the clock is
 // what is showing.
 func (s *Screen) SetClock(face, lang string, note func(now time.Time) string) {
@@ -291,14 +304,40 @@ func (s *Screen) clock() {
 	start := now.Add(-time.Duration(now.Second())*time.Second - time.Duration(now.Nanosecond()))
 	// Two pictures are drawn, with no dot lit and with all of them; the
 	// sixty of the minute are pieced together from the two.
-	face, ok := faces[s.Face]
-	if !ok {
-		face = helmFace
-	}
 	note := ""
 	if s.Note != nil {
 		note = s.Note(now)
 	}
+	if s.Face == "sky" {
+		// The enchanted ceiling: a short loop that never stops, drawn anew
+		// with every minute and whatever the weather is by then.
+		sky := Sky{}
+		if s.SkyNow != nil {
+			sky = s.SkyNow()
+		}
+		pictures := skyPictures(now, sky, s.Lang, note)
+		drawn := make([]*Frame, len(pictures))
+		for i, svg := range pictures {
+			drawn[i] = mustDraw(svg)
+		}
+		const every = time.Second / skyFPS
+		began := s.now()
+		s.motions++
+		s.motion = &motion{
+			id:        s.motions,
+			every:     every,
+			programme: newProgramme(drawn, every, true),
+			draw:      func(now time.Time) *Frame { return drawn[int(now.Sub(began)/every)%len(drawn)] },
+		}
+		s.drawnAt = began
+		s.put(drawn[0])
+		return
+	}
+	face, ok := faces[s.Face]
+	if !ok {
+		face = helmFace
+	}
+
 	none, all := mustDraw(face(start, -1, s.Lang, note)).picture, mustDraw(face(start, 59, s.Lang, note)).picture
 	var seconds [60]*Frame
 	picture := none

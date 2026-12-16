@@ -21,6 +21,8 @@ type Settings struct {
 	// ("2026-12-24"); no day, no countdown.
 	CountdownLabel string `json:"countdown_label"`
 	CountdownDate  string `json:"countdown_date"`
+	// Whose sky the enchanted ceiling shows.
+	Place Place `json:"place"`
 }
 
 type Store struct {
@@ -48,8 +50,11 @@ func OpenStore(dir string, first Settings) (*Store, error) {
 	if err := json.Unmarshal(data, &kept); err != nil {
 		return nil, fmt.Errorf("%s: %v", store.path, err)
 	}
-	if _, ok := faces[kept.Face]; !ok {
+	if !validFace(kept.Face) {
 		kept.Face = first.Face
+	}
+	if kept.Place.Name == "" {
+		kept.Place = first.Place
 	}
 	store.now = kept
 	return store, nil

@@ -10,6 +10,8 @@ RUN CGO_ENABLED=0 go test ./... \
 # fonts and the time zones are inside it.
 FROM scratch
 COPY --from=build /porthole /porthole
+# For asking the weather service over HTTPS.
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 USER 1000:1000
 ENV PORT=8080
 EXPOSE 8080

@@ -71,6 +71,16 @@
     </section>
 
     <section>
+      <h2 data-t="place"></h2>
+      <p class="note" style="margin:0 0 10px"><span data-t="skyOf"></span> <strong id="placeNow"></strong></p>
+      <div class="row">
+        <input id="placeQuery" maxlength="60" style="flex:2;margin:0">
+        <button id="placeSearch" data-t="search" style="flex:1"></button>
+      </div>
+      <div id="places"></div>
+    </section>
+
+    <section>
       <h2 data-t="countdown"></h2>
       <div class="row">
         <div><label for="label" data-t="until"></label><input id="label" maxlength="20"></div>
@@ -93,12 +103,12 @@
     en: { code: "The code", enter: "Open", wrong: "That is not the code.", closed: "Too many tries. Closed for a quarter of an hour.",
       letter: "Send a letter", words: "Your words", from: "From", stays: "Stays for", send: "Send", sent: "Delivered.",
       empty: "Write something first.", face: "Clock face", countdown: "Count down to", until: "What", day: "When",
-      save: "Save", none: "No countdown", clock: "Show the clock", on: "The display is on.", off: "The display is not connected.",
+      save: "Save", none: "No countdown", clock: "Show the clock", place: "Whose sky", skyOf: "The ceiling shows the sky over", search: "Search", nowhere: "No such place found.", on: "The display is on.", off: "The display is not connected.",
       failed: "That did not work. Try again." },
     de: { code: "Der Code", enter: "Öffnen", wrong: "Das ist nicht der Code.", closed: "Zu viele Versuche. Für eine Viertelstunde geschlossen.",
       letter: "Eulenpost", words: "Deine Worte", from: "Von", stays: "Bleibt für", send: "Abschicken", sent: "Zugestellt.",
       empty: "Schreib erst etwas.", face: "Zifferblatt", countdown: "Countdown", until: "Was", day: "Wann",
-      save: "Speichern", none: "Kein Countdown", clock: "Uhr zeigen", on: "Der Schnatz ist an.", off: "Der Schnatz ist nicht verbunden.",
+      save: "Speichern", none: "Kein Countdown", clock: "Uhr zeigen", place: "Wessen Himmel", skyOf: "Die Decke zeigt den Himmel über", search: "Suchen", nowhere: "Keinen solchen Ort gefunden.", on: "Der Schnatz ist an.", off: "Der Schnatz ist nicht verbunden.",
       failed: "Das hat nicht geklappt. Bitte noch einmal." },
   };
   const $ = (id) => document.getElementById(id);
@@ -127,6 +137,7 @@
     $("door").hidden = true;
     $("inside").hidden = false;
     $("status").textContent = state.connected ? t.on : t.off;
+    $("placeNow").textContent = state.place;
     if (document.activeElement !== $("label")) $("label").value = state.countdown_label;
     if (document.activeElement !== $("date")) $("date").value = state.countdown_date;
     const faces = $("faces");
@@ -181,6 +192,25 @@
     $("sent").textContent = t.sent; $("sent").hidden = false;
     show(r.answer); refreshGlass();
   };
+
+  $("placeSearch").onclick = async () => {
+    const list = $("places");
+    const r = await call("/page/places?q=" + encodeURIComponent($("placeQuery").value.trim()));
+    const found = (r.ok && r.answer.places) || [];
+    if (found.length === 0) { const none = document.createElement("p"); none.className = "note"; none.textContent = t.nowhere; list.replaceChildren(none); return; }
+    list.replaceChildren(...found.map((place) => {
+      const button = document.createElement("button");
+      button.style.marginTop = "8px";
+      button.style.textAlign = "left";
+      button.textContent = place.name + (place.region ? " · " + place.region : "");
+      button.onclick = async () => {
+        const set = await call("/page/place", { name: place.name, lat: place.lat, lon: place.lon });
+        if (set.ok) { list.replaceChildren(); $("placeQuery").value = ""; show(set.answer); }
+      };
+      return button;
+    }));
+  };
+  $("placeQuery").onkeydown = (event) => { if (event.key === "Enter") $("placeSearch").click(); };
 
   $("saveCountdown").onclick = async () => { const r = await call("/page/countdown", { label: $("label").value, date: $("date").value }); if (r.ok) { show(r.answer); refreshGlass(); } };
   $("noCountdown").onclick = async () => { const r = await call("/page/countdown", { label: "", date: "" }); if (r.ok) { $("label").value = ""; $("date").value = ""; show(r.answer); refreshGlass(); } };

@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"image/color"
 	"image/png"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -913,8 +915,14 @@ func TestThePageForPeople(t *testing.T) {
 	if code, _ := call("POST", "/page/countdown", `{"label":"Weihnachten","date":"2026-12-24"}`); code != 200 {
 		t.Errorf("a countdown got %d", code)
 	}
+	if code, _ := call("POST", "/page/place", `{"name":"Nowhere","lat":123,"lon":0}`); code != 400 {
+		t.Errorf("a place off the globe got %d", code)
+	}
+	if code, body := call("POST", "/page/place", `{"name":"Penzberg","lat":47.75,"lon":11.38}`); code != 200 || !strings.Contains(body, `"place":"Penzberg"`) {
+		t.Errorf("setting the place got %d %s", code, body)
+	}
 	again, err := OpenStore(dir, Settings{Face: "gold"})
-	if err != nil || again.Get() != (Settings{Face: "parchment", CountdownLabel: "Weihnachten", CountdownDate: "2026-12-24"}) {
+	if err != nil || again.Get() != (Settings{Face: "parchment", CountdownLabel: "Weihnachten", CountdownDate: "2026-12-24", Place: Place{Name: "Penzberg", Lat: 47.75, Lon: 11.38}}) {
 		t.Errorf("after a restart: %+v %v", again.Get(), err)
 	}
 	// Claude's and the scripts' doors are still shut to the page's cookie.
@@ -941,6 +949,9 @@ func TestCountdownAndFaces(t *testing.T) {
 	// Every face draws, lights its marks only inside their boxes (which is
 	// what lets a minute be pieced together), and survives odd input.
 	for _, name := range faceNames {
+		if name == "sky" {
+			continue // drawn as a loop; see TestTheEnchantedCeiling
+		}
 		face := faces[name]
 		none := toPixels(render(t, face(now, -1, "de", "<b>&")))
 		all := toPixels(render(t, face(now, 59, "de", "<b>&")))
@@ -966,5 +977,96 @@ func TestCountdownAndFaces(t *testing.T) {
 	}
 	if _, err := svgFor(Card{Kind: "letter", Text: "Frohe Weihnachten!", From: "<Florian>"}); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestTheEnchantedCeiling(t *testing.T) {
+	// A pretend weather service.
+	asked := ""
+	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = r.URL.RawQuery
+		if strings.HasPrefix(r.URL.Path, "/search") {
+			io.WriteString(w, `{"results":[{"name":"Penzberg","latitude":47.75,"longitude":11.38,"admin1":"Bayern","country":"Deutschland"}]}`)
+			return
+		}
+		io.WriteString(w, `{"utc_offset_seconds":3600,"current":{"temperature_2m":-2.4,"weather_code":73,"is_day":0,"cloud_cover":90},
+			"daily":{"sunrise":["2026-12-24T08:01"],"sunset":["2026-12-24T16:24"]}}`)
+	}))
+	defer service.Close()
+	weather := &Weather{Forecast: service.URL + "/forecast", Search: service.URL + "/search", Client: service.Client()}
+	if weather.Sky().Known {
+		t.Error("weather before any was fetched")
+	}
+	if err := weather.Fetch(context.Background(), Place{Name: "Penzberg", Lat: 47.75, Lon: 11.38}); err != nil {
+		t.Fatal(err)
+	}
+	sky := weather.Sky()
+	if !sky.Known || sky.snow() != 2 || sky.Day || sky.Clouds != 0.9 || sky.Sunrise.UTC().Hour() != 7 || !strings.Contains(asked, "latitude=47.75") {
+		t.Errorf("the weather was read as %+v (asked %s)", sky, asked)
+	}
+	places, err := weather.Places(context.Background(), "Penz", "de")
+	if err != nil || len(places) != 1 || places[0].Region != "Bayern, Deutschland" {
+		t.Errorf("places: %+v %v", places, err)
+	}
+
+	// The ceiling under every kind of sky: a loop small enough for a
+	// display to play by itself.
+	at := time.Date(2026, 12, 24, 22, 30, 0, 0, time.UTC)
+	for _, code := range []int{0, 2, 3, 45, 61, 65, 71, 75, 95} {
+		for _, hour := range []int{3, 8, 13, 16} {
+			now := time.Date(2026, 12, 24, hour, 5, 0, 0, time.UTC)
+			s := Sky{Known: true, Code: code, Day: hour > 8 && hour < 16, Clouds: float64(code%4) / 3, Sunrise: at.Add(-14 * time.Hour), Sunset: at.Add(-6 * time.Hour)}
+			pictures := skyPictures(now, s, "de", "noch 3 Tage bis <Silvester>")
+			frames := make([]*Frame, len(pictures))
+			for i, svg := range pictures {
+				frames[i] = mustDraw(svg)
+			}
+			if size := len(newProgramme(frames, time.Second/skyFPS, true).steps); size > 80_000 {
+				t.Errorf("weather %d at %d h: a loop of %d bytes is too much for a display", code, hour, size)
+			}
+		}
+	}
+	if phase := moonPhase(time.Date(2026, 12, 24, 1, 28, 0, 0, time.UTC)); math.Abs(phase-0.5) > 0.03 {
+		t.Errorf("the full moon of 24 December 2026 came out as phase %.2f", phase)
+	}
+
+	// As the clock's face it plays by itself, and a new minute or new
+	// weather brings a new loop.
+	clock := newFakeClock()
+	screen := NewScreen(time.UTC, clock.now)
+	screen.SkyNow = weather.Sky
+	display := screen.Connect(true, 96_000)
+	<-display.out
+	screen.Sent(display)
+	screen.SetClock("sky", "de", nil)
+	play := &player{glass: make([]uint16, Side*Side)}
+	take := func() bool {
+		select {
+		case picture := <-display.out:
+			for _, message := range picture {
+				play.take(t, message)
+			}
+			screen.Sent(display)
+			return true
+		default:
+			return false
+		}
+	}
+	if !take() || !play.loaded || play.count != skyFrames || !play.again {
+		t.Fatalf("the ceiling arrived as %d steps, loaded %v, again %v", play.count, play.loaded, play.again)
+	}
+	clock.add(3 * time.Second)
+	screen.Tick()
+	if take() {
+		t.Error("the ceiling was sent again within its minute")
+	}
+	screen.Refresh()
+	if !take() || !play.loaded {
+		t.Error("new weather brought no new loop")
+	}
+	clock.add(time.Minute)
+	screen.Tick()
+	if !take() {
+		t.Error("a new minute brought no new loop")
 	}
 }

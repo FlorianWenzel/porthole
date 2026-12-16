@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Set up Porthole</title>
+<title>Set up {{NAME}}</title>
 <style>
   * { box-sizing: border-box; }
   body { margin: 0; background: #f3f3f5; color: #1c1c1f; font: 17px/1.4 system-ui, -apple-system, sans-serif; }
@@ -35,14 +35,14 @@
 </head>
 <body>
 <header>
-  <h1>Set up Porthole</h1>
+  <h1>Set up {{NAME}}</h1>
   <p>Which Wi-Fi should the display join?</p>
 </header>
 <main>
   <section id="done" hidden>
     <h2>Saved</h2>
     <p class="note">The display now restarts and joins <strong id="chosen"></strong>.
-    If that fails, it opens its own Wi-Fi “Porthole” again after about a minute.</p>
+    If that fails, it opens its own Wi-Fi “{{NAME}}” again after about a minute.</p>
   </section>
 
   <div id="form">
