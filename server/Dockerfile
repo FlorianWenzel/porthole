@@ -1,4 +1,6 @@
-FROM golang:1.26 AS build
+# The official Go image, from a mirror that asks for no login (Docker Hub
+# has refused anonymous pulls from CI before).
+FROM public.ecr.aws/docker/library/golang:1.26 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
