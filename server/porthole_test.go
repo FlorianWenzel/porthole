@@ -1048,6 +1048,25 @@ func TestCountdownAndFaces(t *testing.T) {
 			t.Errorf("face %s: a colour for its marks changes nothing", name)
 		}
 	}
+	// A letter of the greatest length still fits, with a name and more
+	// waiting, and with a seal of one's own.
+	long := strings.Repeat("Schmetterlinge ", 5)[:maxLetter]
+	plainLetter := toPixels(render(t, letterCard(Card{Text: long, From: "Florian", More: 3, Lang: "de"})))
+	badges = OpenBadges("")
+	seal := image.NewRGBA(image.Rect(0, 0, 64, 64))
+	for i := range seal.Pix {
+		seal.Pix[i] = []uint8{0, 0, 255, 255}[i%4]
+	}
+	var sealed bytes.Buffer
+	_ = png.Encode(&sealed, seal)
+	if err := badges.Set("seal", sealed.Bytes()); err != nil {
+		t.Error(err)
+	}
+	withSeal := render(t, letterCard(Card{Text: long, From: "Florian", More: 3, Lang: "de"}))
+	badges = nil
+	if !near(withSeal.RGBAAt(120, 40), 0, 0, 255) || slices.Equal(plainLetter, toPixels(withSeal)) {
+		t.Error("a seal of one's own is not on the letter")
+	}
 	if _, err := svgFor(Card{Kind: "letter", Text: "Frohe Weihnachten!", From: "<Florian>", More: 2, Lang: "de"}); err != nil {
 		t.Error(err)
 	}

@@ -1,6 +1,7 @@
 package main
 
-// Badges: a picture of your own on a clock face (a crest, a monogram). They
+// Badges: a picture of your own on a clock face (a crest, a monogram), or,
+// under the name "seal", on the letters in place of the drawn seal. They
 // are not part of this program: each is handed to the running server, which
 // keeps it with its settings.
 //
@@ -38,7 +39,11 @@ func OpenBadges(dir string) *Badges {
 		return b
 	}
 	b.dir = filepath.Join(dir, "badges")
+	names := []string{"seal"}
 	for name := range faces {
+		names = append(names, name)
+	}
+	for _, name := range names {
 		if data, err := os.ReadFile(filepath.Join(b.dir, name+".png")); err == nil {
 			b.uris[name] = "data:image/png;base64," + base64.StdEncoding.EncodeToString(data)
 		}
@@ -59,7 +64,7 @@ func (b *Badges) For(face string) string {
 // Set gives a face a badge from a PNG or JPEG; nil takes it away. The
 // picture is made small and kept as a PNG, whatever came in.
 func (b *Badges) Set(face string, picture []byte) error {
-	if _, ok := faces[face]; !ok {
+	if _, ok := faces[face]; !ok && face != "seal" {
 		return errors.New("no such face, or one that carries no badge")
 	}
 	b.mu.Lock()

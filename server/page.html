@@ -18,7 +18,7 @@
   .status { text-align: center; color: var(--dim); font-size: 15px; margin: 0; }
   label { display: block; font: 15px system-ui, sans-serif; color: var(--dim); margin: 0 0 6px; }
   input, textarea { width: 100%; font: 17px Georgia, serif; color: var(--ink); background: #120f09; border: 1px solid var(--line); border-radius: 10px; padding: 11px; margin-bottom: 12px; }
-  textarea { min-height: 96px; resize: vertical; }
+  textarea { min-height: 76px; resize: vertical; }
   input:focus, textarea:focus, button:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
   .row { display: flex; gap: 10px; }
   .row > * { flex: 1; }
@@ -56,8 +56,8 @@
     <section>
       <h2 data-t="letter"></h2>
       <p data-t="invite"></p>
-      <label for="text"><span data-t="words"></span> <span class="count" id="count">0/140</span></label>
-      <textarea id="text" maxlength="140"></textarea>
+      <label for="text"><span data-t="words"></span> <span class="count" id="count"></span></label>
+      <textarea id="text" maxlength="64"></textarea>
       <label for="from" data-t="from"></label>
       <input id="from" maxlength="24" autocomplete="given-name">
       <input class="trap" id="website" tabindex="-1" autocomplete="off" aria-hidden="true">
@@ -246,6 +246,8 @@
   async function load() {
     const hello = await call("/page/hello");
     speak(hello.answer.lang, hello.answer.title);
+    if (hello.answer.letter) $("text").maxLength = hello.answer.letter;
+    counted();
     if (hello.answer.inside) {
       const r = await call("/page/state");
       if (r.ok) { show(r.answer); refreshGlass(); return; }
@@ -254,7 +256,8 @@
   }
 
   // everyone: a letter
-  $("text").oninput = () => { $("count").textContent = $("text").value.length + "/140"; };
+  const counted = () => { $("count").textContent = $("text").value.length + "/" + $("text").maxLength; };
+  $("text").oninput = counted;
   try { $("from").value = localStorage.getItem("from") || ""; } catch {}
   $("send").onclick = async () => {
     const problem = $("letterProblem");
@@ -266,7 +269,7 @@
     const r = await call("/page/letter", { text, from: $("from").value, website: $("website").value }).catch(() => ({ ok: false, answer: {} }));
     $("send").disabled = false;
     if (!r.ok) { problem.textContent = t[r.answer.error] || t.failed; problem.hidden = false; return; }
-    $("text").value = ""; $("count").textContent = "0/140";
+    $("text").value = ""; counted();
     $("sent").textContent = t.sent; $("sent").hidden = false;
   };
 

@@ -27,6 +27,8 @@ const (
 	wrongCodes  = 8
 	closedFor   = 15 * time.Minute
 	maxPageBody = 4096
+	// A letter's words: what can be read on a display the size of a coin.
+	maxLetter = 64
 )
 
 type Page struct {
@@ -132,7 +134,7 @@ func (p *Page) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// What anyone may do.
 	switch route {
 	case "GET /page/hello":
-		writeJSON(w, http.StatusOK, map[string]any{"title": p.Title, "lang": p.Lang, "inside": p.allowed(r)})
+		writeJSON(w, http.StatusOK, map[string]any{"title": p.Title, "lang": p.Lang, "inside": p.allowed(r), "letter": maxLetter})
 		return
 	case "POST /page/letter":
 		// A field no person fills in: whatever does is not a person.
@@ -140,7 +142,7 @@ func (p *Page) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, map[string]any{"sent": true})
 			return
 		}
-		switch err := p.Inbox.Add(text("from", 24), text("text", 140), sender(r), time.Now()); err {
+		switch err := p.Inbox.Add(text("from", 24), text("text", maxLetter), sender(r), time.Now()); err {
 		case nil:
 			p.ShowPost()
 			writeJSON(w, http.StatusOK, map[string]any{"sent": true})

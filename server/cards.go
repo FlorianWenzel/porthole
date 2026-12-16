@@ -322,32 +322,43 @@ func timeupCard(c Card) string {
 // letterCard is a message from someone: ink on paper under a wax seal.
 func letterCard(c Card) string {
 	const paper, ink, faint = "#ead9b0", "#3d2712", "#7b5a34"
-	inner := `<circle cx="120" cy="120" r="108" fill="none" stroke="#b79d68" stroke-width="1.5"/>` +
-		`<circle cx="120" cy="40" r="15" fill="#8f1d1d"/><circle cx="120" cy="40" r="10.5" fill="none" stroke="#c75252" stroke-width="1.5"/>` +
-		`<path d="M113 40 l5 5 l9 -10" fill="none" stroke="#f1d9d9" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>`
-	from := strings.TrimSpace(c.From)
-	room := 118.0
-	if from != "" || c.More > 0 {
-		room = 100
+	inner := `<circle cx="120" cy="120" r="108" fill="none" stroke="#b79d68" stroke-width="1.5"/>`
+	top := 62.0 // where the words may begin
+	if seal := badges.For("seal"); seal != "" {
+		// A seal of one's own (see badges.go), larger than the drawn one.
+		inner += fmt.Sprintf(`<image x="91" y="12" width="58" height="58" href="%s"/>`, seal)
+		top = 74
+	} else {
+		inner += `<circle cx="120" cy="40" r="15" fill="#8f1d1d"/><circle cx="120" cy="40" r="10.5" fill="none" stroke="#c75252" stroke-width="1.5"/>` +
+			`<path d="M113 40 l5 5 l9 -10" fill="none" stroke="#f1d9d9" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>`
 	}
+	from := strings.TrimSpace(c.From)
+	low := 196.0 // where they must end
+	if from != "" {
+		low = 180
+	}
+	if c.More > 0 {
+		low -= 4
+	}
+	room := low - top
 	// The largest size at which the words fit.
-	sizes := []float64{30, 26, 22, 19, 16, 14}
+	sizes := []float64{32, 28, 25, 22, 19, 17, 15}
 	for i, size := range sizes {
-		maxLines := int(room / (size * 1.22))
-		lines := wrap(c.Text, 176, size, true, maxLines+1)
-		if len(lines) <= maxLines || i == len(sizes)-1 {
+		maxLines := int(room / (size * 1.2))
+		lines := wrap(c.Text, 178, size, true, maxLines+1)
+		if (len(lines) <= maxLines && maxLines > 0) || i == len(sizes)-1 {
 			if len(lines) > maxLines {
-				lines = wrap(c.Text, 176, size, true, maxLines)
+				lines = wrap(c.Text, 178, size, true, max(maxLines, 1))
 			}
-			top := 70 + (room-float64(len(lines))*size*1.22)/2 + size*0.85
+			first := top + (room-float64(len(lines))*size*1.2)/2 + size*0.9
 			for j, text := range lines {
 				inner += fmt.Sprintf(`<text x="120" y="%.1f" text-anchor="middle" font-size="%g" font-weight="700" font-style="italic" fill="%s">%s</text>`,
-					top+float64(j)*size*1.22, size, ink, escapeXML(text))
+					first+float64(j)*size*1.2, size, ink, escapeXML(text))
 			}
 			break
 		}
 	}
-	under := 200.0
+	under := 202.0
 	if c.More > 0 {
 		// More letters are waiting: say so, at the very bottom.
 		waiting := fmt.Sprintf("+ %d more", c.More)
@@ -357,8 +368,8 @@ func letterCard(c Card) string {
 				waiting = "+ 1 weiterer"
 			}
 		}
-		inner += fmt.Sprintf(`<text x="120" y="214" text-anchor="middle" font-size="12" font-weight="700" fill="#8f1d1d">%s</text>`, waiting)
-		under = 196
+		inner += fmt.Sprintf(`<text x="120" y="216" text-anchor="middle" font-size="12" font-weight="700" fill="#8f1d1d">%s</text>`, waiting)
+		under = 198
 	}
 	if from != "" {
 		name := wrap(from, 130, 15, false, 1)
