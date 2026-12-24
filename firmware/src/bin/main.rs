@@ -54,11 +54,11 @@ esp_bootloader_esp_idf::esp_app_desc!();
 
 const SIDE: u16 = 240;
 const DARK: Rgb565 = Rgb565::new(1, 3, 2);
-/// The setup screen: ink on paper, with a golden ring, like the QR code the
-/// server shows once the display is online.
-const PAPER: Rgb565 = Rgb565::new(29, 54, 22);
-const INK: Rgb565 = Rgb565::new(5, 6, 1);
-const RING: Rgb565 = Rgb565::new(23, 36, 5);
+/// The setup screen: deep scarlet on gold, with a ring, like the QR code
+/// the server shows once the display is online.
+const PAPER: Rgb565 = Rgb565::new(29, 49, 12); // gold
+const INK: Rgb565 = Rgb565::new(11, 2, 2); // deep scarlet
+const RING: Rgb565 = Rgb565::new(11, 2, 2);
 const DIM: Rgb565 = Rgb565::new(18, 40, 22);
 
 /// How long the server may be out of reach before the display says so.
@@ -126,7 +126,7 @@ fn draw_setup(display: &mut impl DrawTarget<Color = Rgb565>) {
         let _ = display.fill_contiguous(&area, colours);
     }
     let _ = Circle::with_center(Point::new(120, 120), 233)
-        .into_styled(PrimitiveStyle::with_stroke(RING, 3))
+        .into_styled(PrimitiveStyle::with_stroke(RING, 5))
         .draw(display);
     let text = MonoTextStyle::new(&FONT_10X20, INK);
     let (wifi, key) = if net::GERMAN { ("WLAN", "PW") } else { ("Wi-Fi", "Key") };

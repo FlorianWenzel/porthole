@@ -379,19 +379,19 @@ func letterCard(c Card) string {
 	return faceOn(paper, inner)
 }
 
-// qrCard is a QR code for an address, in ink on paper, with a line above
-// it and one below.
+// qrCard is a QR code for an address, in deep scarlet on gold, with a line
+// above it and one below.
 func qrCard(c Card) (string, error) {
 	code, err := QRCode(c.Text)
 	if err != nil {
 		return "", err
 	}
-	const paper, ink, faint = "#ead9b0", "#2b1a0b", "#7b5a34"
-	module := 150 / len(code) // whole pixels, so that the edges are sharp
+	const paper, ink, faint = "#e9c56a", "#5c0a12", "#5c0a12" // deep scarlet on gold
+	module := 150 / len(code)                                 // whole pixels, so that the edges are sharp
 	side := module * len(code)
 	left, top := (Side-side)/2, (Side-side)/2+2
 	var b strings.Builder
-	fmt.Fprintf(&b, `<circle cx="120" cy="120" r="116" fill="none" stroke="#b8902e" stroke-width="3"/>`)
+	fmt.Fprintf(&b, `<circle cx="120" cy="120" r="115" fill="none" stroke="%s" stroke-width="5"/>`, ink)
 	for y, row := range code {
 		// each run of dark modules in a row is one rectangle
 		for x := 0; x < len(row); x++ {
