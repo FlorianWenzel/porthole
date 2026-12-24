@@ -24,6 +24,9 @@ type Settings struct {
 	// A colour for the marks that count the seconds ("#rrggbb"); "": each
 	// face's own.
 	Marks string `json:"marks"`
+	// Whoever the display belongs to has been on the page with the code.
+	// Until then the display shows them the way there.
+	Welcomed bool `json:"welcomed"`
 	// Do not show headlines as they come in.
 	NoBulletins bool `json:"no_bulletins"`
 	// Whose sky the enchanted ceiling shows.

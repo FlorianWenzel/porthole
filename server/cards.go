@@ -74,7 +74,7 @@ var colours = map[string]string{
 
 var colourNames = []string{"blue", "amber", "green", "red", "grey", "purple", "cyan", "white"}
 
-var kinds = []string{"status", "value", "progress", "text", "letter", "news", "svg", "timer", "animation"}
+var kinds = []string{"status", "value", "progress", "text", "letter", "news", "qr", "svg", "timer", "animation"}
 
 var xmlEscaper = strings.NewReplacer("<", "&lt;", ">", "&gt;", "&", "&amp;", `"`, "&quot;", "'", "&#39;")
 
@@ -379,6 +379,42 @@ func letterCard(c Card) string {
 	return faceOn(paper, inner)
 }
 
+// qrCard is a QR code for an address, in ink on paper, with a line above
+// it and one below.
+func qrCard(c Card) (string, error) {
+	code, err := QRCode(c.Text)
+	if err != nil {
+		return "", err
+	}
+	const paper, ink, faint = "#ead9b0", "#2b1a0b", "#7b5a34"
+	module := 150 / len(code) // whole pixels, so that the edges are sharp
+	side := module * len(code)
+	left, top := (Side-side)/2, (Side-side)/2+2
+	var b strings.Builder
+	fmt.Fprintf(&b, `<circle cx="120" cy="120" r="116" fill="none" stroke="#b8902e" stroke-width="3"/>`)
+	for y, row := range code {
+		// each run of dark modules in a row is one rectangle
+		for x := 0; x < len(row); x++ {
+			if !row[x] {
+				continue
+			}
+			start := x
+			for x+1 < len(row) && row[x+1] {
+				x++
+			}
+			fmt.Fprintf(&b, `<rect x="%d" y="%d" width="%d" height="%d" fill="%s"/>`, left+start*module, top+y*module, (x-start+1)*module, module, ink)
+		}
+	}
+	above, below := wrap(c.Title, 150, 13, true, 1), wrap(c.Detail, 150, 13, false, 1)
+	if len(above) > 0 {
+		fmt.Fprintf(&b, `<text x="120" y="%d" text-anchor="middle" font-size="13" font-weight="700" fill="%s">%s</text>`, top-9, ink, escapeXML(above[0]))
+	}
+	if len(below) > 0 {
+		fmt.Fprintf(&b, `<text x="120" y="%d" text-anchor="middle" font-size="13" fill="%s">%s</text>`, top+side+18, faint, escapeXML(below[0]))
+	}
+	return faceOn(paper, b.String()), nil
+}
+
 // svgFor gives the SVG for a card that stands still. The error is fit to be
 // shown to whoever sent the card.
 func svgFor(c Card) (string, error) {
@@ -408,6 +444,11 @@ func svgFor(c Card) (string, error) {
 			return "", errors.New("text is empty")
 		}
 		return letterCard(c), nil
+	case "qr":
+		if strings.TrimSpace(c.Text) == "" {
+			return "", errors.New("text is empty")
+		}
+		return qrCard(c)
 	case "news":
 		// A headline just in, on the paper's front page.
 		if strings.TrimSpace(c.Text) == "" {

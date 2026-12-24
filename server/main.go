@@ -6,19 +6,21 @@
 //
 // Settings, all from the environment:
 //
-//			PORTHOLE_TOKEN      what callers of /mcp and /api must present as a bearer token
-//			PORTHOLE_DEVICE_KEY what a display must present; built into its firmware
-//			PORTHOLE_TIMEZONE   for the clock (default Europe/Berlin)
-//		  PORTHOLE_FACE       the clock face to start with (default helm; see faces.go)
-//	  PORTHOLE_NEWS       an RSS feed for the face that looks like a newspaper
-//	  PORTHOLE_PAPER      that newspaper's name
-//	  PORTHOLE_FACES      the faces the page offers, e.g. "sky,gold" (default all)
-//			PORTHOLE_LANG       "de" for German dates and page; English otherwise
-//			PORTHOLE_PAGE_CODE  if set, a page for people at "/": letters to the
-//			                    display, clock face, countdown, behind this code
-//			PORTHOLE_TITLE      the page's heading (default Porthole)
-//			PORTHOLE_DATA       a folder to keep the page's settings in
-//			PORT                default 8080
+//				PORTHOLE_TOKEN      what callers of /mcp and /api must present as a bearer token
+//				PORTHOLE_DEVICE_KEY what a display must present; built into its firmware
+//				PORTHOLE_TIMEZONE   for the clock (default Europe/Berlin)
+//			  PORTHOLE_FACE       the clock face to start with (default helm; see faces.go)
+//		  PORTHOLE_NEWS       an RSS feed for the face that looks like a newspaper
+//		  PORTHOLE_PAPER      that newspaper's name
+//		  PORTHOLE_FACES      the faces the page offers, e.g. "sky,gold" (default all)
+//				PORTHOLE_LANG       "de" for German dates and page; English otherwise
+//				PORTHOLE_PAGE_CODE  if set, a page for people at "/": letters to the
+//				                    display, clock face, countdown, behind this code
+//	  PORTHOLE_TITLE      the page's heading (default Porthole)
+//	  PORTHOLE_URL        the page's own address; with it the display shows a
+//	                      QR code that leads there until its owner has come
+//				PORTHOLE_DATA       a folder to keep the page's settings in
+//				PORT                default 8080
 package main
 
 import (
@@ -153,6 +155,15 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if s.page != nil {
 			s.page.ShowPost()
 		}
+		writeJSON(w, http.StatusOK, s.screen.Describe())
+	case route == "POST /api/welcome" && s.page != nil:
+		// As new: the display shows the way to the page again, until
+		// someone comes with the code.
+		if _, err := s.page.Store.Change(func(settings *Settings) error { settings.Welcomed = false; return nil }); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not keep it"})
+			return
+		}
+		s.page.ShowPost()
 		writeJSON(w, http.StatusOK, s.screen.Describe())
 	case route == "GET /api/screen.png":
 		w.Header().Set("Content-Type", "image/png")
@@ -295,7 +306,7 @@ func main() {
 	}
 	weather := NewWeather()
 	screen.SkyNow = weather.Sky
-	page := &Page{Code: os.Getenv("PORTHOLE_PAGE_CODE"), Title: title, Lang: lang, Secret: token, Store: store, Screen: screen, Zone: zone, Weather: weather, Faces: offered, Inbox: inbox}
+	page := &Page{Code: os.Getenv("PORTHOLE_PAGE_CODE"), Title: title, Lang: lang, Secret: token, Store: store, Screen: screen, Zone: zone, Weather: weather, Faces: offered, Inbox: inbox, URL: strings.TrimRight(os.Getenv("PORTHOLE_URL"), "/")}
 	page.Apply()
 	page.ShowPost()
 	if news != nil {

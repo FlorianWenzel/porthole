@@ -988,7 +988,7 @@ func TestThePageForPeople(t *testing.T) {
 		t.Errorf("setting the place got %d %s", code, body)
 	}
 	again, err := OpenStore(dir, Settings{Face: "gold"})
-	if err != nil || again.Get() != (Settings{Face: "parchment", Marks: "#2fa36b", CountdownLabel: "Weihnachten", CountdownDate: "2026-12-24", Place: Place{Name: "Penzberg", Lat: 47.75, Lon: 11.38}}) {
+	if err != nil || again.Get() != (Settings{Face: "parchment", Welcomed: true, Marks: "#2fa36b", CountdownLabel: "Weihnachten", CountdownDate: "2026-12-24", Place: Place{Name: "Penzberg", Lat: 47.75, Lon: 11.38}}) {
 		t.Errorf("after a restart: %+v %v", again.Get(), err)
 	}
 	// Claude's and the scripts' doors are still shut to the page's cookie.
@@ -1294,5 +1294,65 @@ func TestTheNews(t *testing.T) {
 		if pixels := toPixels(render(t, paperFace(first, 10, "de", "", ""))); !slices.ContainsFunc(pixels, func(p uint16) bool { return p < 0x3000 && p != 0 }) {
 			t.Error("the paper prints nothing dark")
 		}
+	}
+}
+
+func TestTheWayToThePage(t *testing.T) {
+	// A QR code is a square with the three corner marks in place.
+	code, err := QRCode("https://example.com/#1234")
+	if err != nil || len(code) != 25 || !code[0][0] || code[1][1] || !code[3][3] || !code[0][24] || !code[24][0] || code[7][7] {
+		t.Fatalf("the code for a short address: %d modules, %v", len(code), err)
+	}
+	if _, err := QRCode(strings.Repeat("x", 200)); err == nil {
+		t.Error("a text too long for a code passed")
+	}
+	// Until someone has come with the code, the display shows the way.
+	screen := NewScreen(time.UTC, time.Now)
+	dir := t.TempDir()
+	store, _ := OpenStore(dir, Settings{Face: "gold"})
+	inbox, _ := OpenInbox(dir)
+	page := &Page{Code: "0910", Lang: "de", Secret: "secret-token-12345", Store: store, Screen: screen, Zone: time.UTC, Inbox: inbox, URL: "https://snitch.example"}
+	page.Apply()
+	page.ShowPost()
+	web := httptest.NewServer(&server{screen: screen, token: "secret-token-12345", deviceKey: "device-key-123456", page: page, logf: func(string, ...any) {}})
+	defer web.Close()
+	post := func(path, body, bearer string) int {
+		request, _ := http.NewRequest("POST", web.URL+path, strings.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		if bearer != "" {
+			request.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		return response.StatusCode
+	}
+	if described := screen.Describe(); described.Showing != "qr" || described.Card["text"] != "https://snitch.example/#0910" {
+		t.Fatalf("the display does not show the way: %+v", described)
+	}
+	// A letter and a headline wait their turn behind it.
+	post("/page/letter", `{"text":"Willkommen!","from":"Florian"}`, "")
+	page.Bulletin("Nachricht")
+	if screen.Describe().Showing != "qr" {
+		t.Error("something pushed the way aside")
+	}
+	if post("/page/login", `{"code":"1111"}`, "") != 403 || screen.Describe().Showing != "qr" {
+		t.Error("a wrong code ended the welcome")
+	}
+	// The right code ends it, for good, and the letter is next.
+	if post("/page/login", `{"code":"0910"}`, "") != 200 || screen.Describe().Showing != "letter" {
+		t.Errorf("after the code the display shows %s", screen.Describe().Showing)
+	}
+	if again, _ := OpenStore(dir, Settings{}); !again.Get().Welcomed {
+		t.Error("the welcome is not remembered")
+	}
+	// It can be made as new again, by whoever has the token.
+	if post("/api/welcome", `{}`, "") != 401 {
+		t.Error("anyone could bring the welcome back")
+	}
+	if post("/api/welcome", `{}`, "secret-token-12345") != 200 || screen.Describe().Showing != "qr" {
+		t.Error("the welcome did not come back")
 	}
 }

@@ -45,6 +45,10 @@ type Page struct {
 	Faces []string
 	// The letters waiting on the display.
 	Inbox *Inbox
+	// The page's own address ("https://..."). With it the display shows,
+	// until someone has come with the code, a QR code that leads here and
+	// lets them in.
+	URL string
 
 	mu          sync.Mutex
 	wrong       int
@@ -73,9 +77,15 @@ func (p *Page) allowed(r *http.Request) bool {
 // ShowPost puts the oldest waiting letter on the display, or the clock back
 // if none waits (and a letter is what is showing).
 func (p *Page) ShowPost() {
+	if p.URL != "" && !p.Store.Get().Welcomed {
+		// Nobody has been here with the code yet: show the way.
+		address := strings.TrimPrefix(strings.TrimPrefix(p.URL, "https://"), "http://")
+		_ = p.Screen.Show(Card{Kind: "qr", Text: p.URL + "/#" + p.Code, Title: address, Detail: "Code " + p.Code})
+		return
+	}
 	letters := p.Inbox.Letters()
 	if len(letters) == 0 {
-		if p.Screen.Describe().Showing == "letter" {
+		if showing := p.Screen.Describe().Showing; showing == "letter" || showing == "qr" {
 			p.Screen.Clear()
 		}
 		return
@@ -90,7 +100,7 @@ const bulletinFor = 10 * time.Minute
 // Bulletin shows a headline that has just come in, for a while; unless
 // that is switched off, or a letter is waiting (letters come first).
 func (p *Page) Bulletin(headline string) {
-	if p.Store.Get().NoBulletins || len(p.Inbox.Letters()) > 0 {
+	if settings := p.Store.Get(); settings.NoBulletins || len(p.Inbox.Letters()) > 0 || (p.URL != "" && !settings.Welcomed) {
 		return
 	}
 	_ = p.Screen.Show(Card{Kind: "news", Text: headline, Lang: p.Lang, TTL: bulletinFor.Seconds()})
@@ -211,6 +221,11 @@ func (p *Page) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		default:
 			http.SetCookie(w, &http.Cookie{Name: pageCookie, Value: p.pass(), Path: "/", MaxAge: 365 * 24 * 3600,
 				HttpOnly: true, Secure: r.Header.Get("X-Forwarded-Proto") == "https" || r.TLS != nil, SameSite: http.SameSiteStrictMode})
+			// They have found the way: the display need not show it any more.
+			if !p.Store.Get().Welcomed {
+				_, _ = p.Store.Change(func(s *Settings) error { s.Welcomed = true; return nil })
+				p.ShowPost()
+			}
 			writeJSON(w, http.StatusOK, p.state())
 		}
 		return

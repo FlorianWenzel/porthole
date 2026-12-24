@@ -140,6 +140,11 @@ owner has no Claude.
   and the colour of its seconds, and sets a countdown. Eight wrong codes
   close the door for a quarter of an hour.
 
+With `PORTHOLE_URL` set to the page's own address, a display whose owner
+has never been on the page with the code shows a QR code (`qr.go`) that
+leads there and lets them in; the first use of the code ends that for good.
+`POST /api/welcome` with the bearer token makes it as new again.
+
 The page's requests are under `/page/`; the bearer token's doors (`/mcp`,
 `/api`) stay shut to its cookie. `PORTHOLE_LANG=de` makes the page and the
 dates German, `PORTHOLE_TITLE` names it, `PORTHOLE_FACES` says which faces

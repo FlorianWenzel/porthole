@@ -253,6 +253,13 @@
   }
 
   async function load() {
+    // Come by the QR code on the display: the code is in the address.
+    // Use it, and take it out of the address again.
+    const brought = decodeURIComponent(location.hash.slice(1));
+    if (brought) {
+      history.replaceState(null, "", location.pathname);
+      await call("/page/login", { code: brought });
+    }
     const hello = await call("/page/hello");
     speak(hello.answer.lang, hello.answer.title);
     if (hello.answer.letter) $("text").maxLength = hello.answer.letter;
