@@ -30,7 +30,7 @@ use embedded_graphics::mono_font::iso_8859_1::FONT_10X20;
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::pixelcolor::raw::RawU16;
 use embedded_graphics::prelude::*;
-use embedded_graphics::primitives::Rectangle;
+use embedded_graphics::primitives::{Circle, PrimitiveStyle, Rectangle};
 use embedded_graphics::text::{Alignment, Text};
 use embedded_hal_bus::spi::ExclusiveDevice;
 use esp_backtrace as _;
@@ -54,6 +54,11 @@ esp_bootloader_esp_idf::esp_app_desc!();
 
 const SIDE: u16 = 240;
 const DARK: Rgb565 = Rgb565::new(1, 3, 2);
+/// The setup screen: ink on paper, with a golden ring, like the QR code the
+/// server shows once the display is online.
+const PAPER: Rgb565 = Rgb565::new(29, 54, 22);
+const INK: Rgb565 = Rgb565::new(5, 6, 1);
+const RING: Rgb565 = Rgb565::new(23, 36, 5);
 const DIM: Rgb565 = Rgb565::new(18, 40, 22);
 
 /// How long the server may be out of reach before the display says so.
@@ -105,7 +110,7 @@ fn draw_setup(display: &mut impl DrawTarget<Color = Rgb565>) {
         None,
         true,
     );
-    let _ = display.clear(Rgb565::WHITE);
+    let _ = display.clear(PAPER);
     if let Ok(code) = code {
         let scale = QR_PIXELS / code.size();
         let side = code.size() * scale;
@@ -113,14 +118,17 @@ fn draw_setup(display: &mut impl DrawTarget<Color = Rgb565>) {
         let area = Rectangle::new(Point::new(corner, corner), Size::new(side as u32, side as u32));
         let colours = area.points().map(|pixel| {
             if code.get_module((pixel.x - corner) / scale, (pixel.y - corner) / scale) {
-                Rgb565::BLACK
+                INK
             } else {
-                Rgb565::WHITE
+                PAPER
             }
         });
         let _ = display.fill_contiguous(&area, colours);
     }
-    let text = MonoTextStyle::new(&FONT_10X20, Rgb565::BLACK);
+    let _ = Circle::with_center(Point::new(120, 120), 233)
+        .into_styled(PrimitiveStyle::with_stroke(RING, 3))
+        .draw(display);
+    let text = MonoTextStyle::new(&FONT_10X20, INK);
     let (wifi, key) = if net::GERMAN { ("WLAN", "PW") } else { ("Wi-Fi", "Key") };
     let name = format!("{wifi}: {}", net::HOTSPOT_NAME);
     let password = format!("{key}: {}", net::HOTSPOT_PASSWORD);
