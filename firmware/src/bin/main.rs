@@ -30,7 +30,7 @@ use embedded_graphics::mono_font::iso_8859_1::FONT_10X20;
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::pixelcolor::raw::RawU16;
 use embedded_graphics::prelude::*;
-use embedded_graphics::primitives::{Circle, Line, PrimitiveStyle, Rectangle};
+use embedded_graphics::primitives::Rectangle;
 use embedded_graphics::text::{Alignment, Text};
 use embedded_hal_bus::spi::ExclusiveDevice;
 use esp_backtrace as _;
@@ -83,89 +83,6 @@ fn draw_lines(display: &mut impl DrawTarget<Color = Rgb565>, lines: &[(&str, Rgb
         )
         .draw(display);
     }
-}
-
-/// Sine and cosine of an angle in degrees, near enough for drawing.
-fn sin_cos(degrees: f32) -> (f32, f32) {
-    // Bhaskara's approximation of the sine, good to a part in a thousand.
-    fn sine(mut d: f32) -> f32 {
-        d %= 360.0;
-        if d < 0.0 {
-            d += 360.0;
-        }
-        let (d, sign) = if d > 180.0 { (d - 180.0, -1.0) } else { (d, 1.0) };
-        sign * 4.0 * d * (180.0 - d) / (40500.0 - d * (180.0 - d))
-    }
-    (sine(degrees), sine(degrees + 90.0))
-}
-
-const GOLD: Rgb565 = Rgb565::new(28, 44, 7);
-const PALE: Rgb565 = Rgb565::new(30, 55, 19);
-
-/// The greeting at switch-on: a golden ball appears, spreads its wings and
-/// beats them twice, and under it stand a few words. `PORTHOLE_WINGS` at
-/// build time gives it the wings, `PORTHOLE_MOTTO` other words than its name.
-async fn greet(display: &mut impl DrawTarget<Color = Rgb565>) {
-    const WINGS: bool = option_env!("PORTHOLE_WINGS").is_some();
-    const MOTTO: &str = match option_env!("PORTHOLE_MOTTO") {
-        Some(words) => words,
-        None => net::NAME,
-    };
-    let (cx, cy) = (120, 98);
-    let black = Rgb565::BLACK;
-    let _ = display.clear(black);
-    // The ball grows out of nothing.
-    for r in [3u32, 7, 11, 15, 19, 22] {
-        let _ = Circle::with_center(Point::new(cx, cy), r * 2)
-            .into_styled(PrimitiveStyle::with_fill(GOLD))
-            .draw(display);
-        Timer::after(Duration::from_millis(35)).await;
-    }
-    if WINGS {
-        // Three feathers a side: how far they are spread (0..1) and how high
-        // they are raised (degrees above level). Each picture first paints
-        // over the feathers of the one before.
-        let feathers = |spread: f32, raised: f32| {
-            let mut lines = [(Point::zero(), Point::zero()); 6];
-            for (i, (length, fan)) in [(74.0, 0.0), (60.0, -16.0), (44.0, -32.0)].into_iter().enumerate() {
-                let (sin, cos) = sin_cos(raised + fan);
-                let reach = length * spread;
-                for (k, side) in [1.0f32, -1.0].into_iter().enumerate() {
-                    let root = Point::new(cx + (side * 19.0) as i32, cy - 3 + i as i32 * 4);
-                    let tip = Point::new(root.x + (side * cos * reach) as i32, root.y - (sin * reach) as i32);
-                    lines[i * 2 + k] = (root, tip);
-                }
-            }
-            lines
-        };
-        let mut before: Option<[(Point, Point); 6]> = None;
-        let steps = [
-            (0.15, 8.0), (0.3, 10.0), (0.45, 12.0), (0.6, 14.0), (0.75, 16.0), (0.9, 18.0), (1.0, 20.0),
-            // two beats
-            (1.0, 32.0), (1.0, 42.0), (1.0, 30.0), (1.0, 12.0), (1.0, -4.0), (1.0, 10.0),
-            (1.0, 30.0), (1.0, 42.0), (1.0, 30.0), (1.0, 12.0), (1.0, -2.0), (1.0, 10.0), (1.0, 20.0),
-        ];
-        for (spread, raised) in steps {
-            let now = feathers(spread, raised);
-            if let Some(old) = before {
-                for (root, tip) in old {
-                    let _ = Line::new(root, tip).into_styled(PrimitiveStyle::with_stroke(black, 6)).draw(display);
-                }
-            }
-            for (root, tip) in now {
-                let _ = Line::new(root, tip).into_styled(PrimitiveStyle::with_stroke(PALE, 4)).draw(display);
-            }
-            // the feathers' roots lie under the ball
-            let _ = Circle::with_center(Point::new(cx, cy), 44)
-                .into_styled(PrimitiveStyle::with_fill(GOLD))
-                .draw(display);
-            before = Some(now);
-            Timer::after(Duration::from_millis(45)).await;
-        }
-    }
-    let _ = Text::with_alignment(MOTTO, Point::new(120, 176), MonoTextStyle::new(&FONT_10X20, PALE), Alignment::Center)
-        .draw(display);
-    Timer::after(Duration::from_millis(1100)).await;
 }
 
 /// The largest QR code we draw: enough for the hotspot's details.
@@ -349,6 +266,7 @@ async fn main(spawner: Spawner) -> ! {
 
     // Wi-Fi, the setup hotspot and the connection to the server all run
     // alongside the loop below.
+    let _home_network = net::start(spawner, peripherals.WIFI, peripherals.FLASH);
 
     let spi = Spi::new(
         peripherals.SPI2,
@@ -370,15 +288,8 @@ async fn main(spawner: Spawner) -> ! {
         .color_order(ColorOrder::Bgr)
         .init(&mut Delay::new())
         .unwrap();
+    let _ = display.clear(DARK);
     info!("display ready");
-    // A greeting, before the radio is switched on: that is the moment a
-    // weak cable or charger gives way, and a display that has already shown
-    // something says clearly that it is not the display's fault.
-    greet(&mut display).await;
-
-    // Wi-Fi, the setup hotspot and the connection to the server all run
-    // alongside the loop below.
-    let _home_network = net::start(spawner, peripherals.WIFI, peripherals.FLASH);
 
     let room = ROOM.take();
     let mut programme = Programme::none();
